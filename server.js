@@ -1,82 +1,105 @@
 
-const express = require("express");
+const http = require("http");
+const fs = require("fs");
 const path = require("path");
 
-const app = express();
 const PORT = process.env.PORT || 3000;
-
-// Groq configuration
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 const GROQ_MODEL =
   process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
 
+const PUBLIC_DIR = path.join(__dirname, "public");
 const GROQ_URL =
   "https://api.groq.com/openai/v1/chat/completions";
 
-app.use(express.json({ limit: "1mb" }));
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".webp": "image/webp",
+  ".txt": "text/plain; charset=utf-8"
+};
 
-// Serve Nebula's website
-app.use(express.static(path.join(__dirname, "public")));
-
-// Check server status
-app.get("/api/health", (req, res) => {
-  res.json({
-    status: "ok",
-    provider: "Groq",
-    configured: Boolean(GROQ_API_KEY)
+function sendJson(res, status, data) {
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8"
   });
-});
+  res.end(JSON.stringify(data));
+}
 
-// Available model
-app.get("/api/models", (req, res) => {
-  res.json({
-    models: [
-      {
-        name: GROQ_MODEL,
-        model: GROQ_MODEL
+function readRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    let size = 0;
+    const limit = 1_000_000;
+
+    req.on("data", chunk => {
+      size += chunk.length;
+
+      if (size > limit) {
+        reject(new Error("Request body is too large"));
+        req.destroy();
+        return;
       }
-    ]
-  });
-});
 
-// Chat endpoint
-app.post("/api/chat", async (req, res) => {
+      body += chunk.toString();
+    });
+
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(body || "{}"));
+      } catch {
+        reject(new Error("Invalid JSON request"));
+      }
+    });
+
+    req.on("error", reject);
+  });
+}
+
+async function handleChat(req, res) {
   try {
     if (!GROQ_API_KEY) {
       console.error("GROQ_API_KEY is not configured");
 
-      return res.status(500).json({
+      return sendJson(res, 500, {
         error: "GROQ_API_KEY is not configured on the server"
       });
     }
 
-    const messages = req.body.messages;
+    const body = await readRequestBody(req);
+    const messages = body.messages;
 
     if (!Array.isArray(messages) || messages.length === 0) {
-      return res.status(400).json({
+      return sendJson(res, 400, {
         error: "Messages are missing or invalid"
       });
     }
 
-    // Keep only supported chat message fields
     const cleanMessages = messages
-      .filter((msg) =>
-        ["system", "user", "assistant"].includes(msg.role)
+      .filter(message =>
+        ["system", "user", "assistant"].includes(message.role)
       )
-      .map((msg) => ({
-        role: msg.role,
-        content: msg.content
+      .map(message => ({
+        role: message.role,
+        content: message.content
       }));
 
     if (cleanMessages.length === 0) {
-      return res.status(400).json({
+      return sendJson(res, 400, {
         error: "No valid messages were provided"
       });
     }
 
-    console.log("Sending chat request to Groq...");
+    console.log("Sending request to Groq");
 
-    const groqResponse = await fetch(GROQ_URL, {
+    const response = await fetch(GROQ_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -89,19 +112,18 @@ app.post("/api/chat", async (req, res) => {
       })
     });
 
-    const result = await groqResponse.json();
+    const result = await response.json();
 
-    if (!groqResponse.ok) {
-      const errorMessage =
-        result?.error?.message || "Groq API request failed";
+    if (!response.ok) {
+      const apiError =
+        result?.error?.message || "Groq request failed";
 
       console.error(
-        `Groq API error (${groqResponse.status}):`,
-        errorMessage
+        `Groq API returned status ${response.status}: ${apiError}`
       );
 
-      return res.status(groqResponse.status).json({
-        error: `Groq API error: ${errorMessage}`
+      return sendJson(res, response.status, {
+        error: `Groq API error: ${apiError}`
       });
     }
 
@@ -111,15 +133,14 @@ app.post("/api/chat", async (req, res) => {
     if (!answer) {
       console.error("Groq returned an empty response");
 
-      return res.status(502).json({
+      return sendJson(res, 502, {
         error: "Groq returned an empty response"
       });
     }
 
     console.log("Groq response received successfully");
 
-    // Preserve Nebula's existing response format
-    return res.json({
+    return sendJson(res, 200, {
       message: {
         role: "assistant",
         content: answer
@@ -129,23 +150,107 @@ app.post("/api/chat", async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Chat server error:", error.message);
+    console.error("Chat request failed:", error.message);
 
-    return res.status(500).json({
-      error: "The server could not connect to Groq"
+    if (!res.headersSent) {
+      return sendJson(res, 500, {
+        error: error.message || "Chat request failed"
+      });
+    }
+  }
+}
+
+function serveStatic(req, res) {
+  let pathname;
+
+  try {
+    pathname = decodeURIComponent(
+      new URL(req.url, "http://localhost").pathname
+    );
+  } catch {
+    return sendJson(res, 400, {
+      error: "Invalid URL"
     });
   }
+
+  if (pathname === "/") {
+    pathname = "/index.html";
+  }
+
+  const filePath = path.resolve(
+    PUBLIC_DIR,
+    "." + pathname
+  );
+
+  if (
+    filePath !== PUBLIC_DIR &&
+    !filePath.startsWith(PUBLIC_DIR + path.sep)
+  ) {
+    return sendJson(res, 403, {
+      error: "Forbidden"
+    });
+  }
+
+  fs.readFile(filePath, (error, file) => {
+    if (error) {
+      return sendJson(res, 404, {
+        error: "File not found"
+      });
+    }
+
+    const extension = path.extname(filePath).toLowerCase();
+
+    res.writeHead(200, {
+      "Content-Type":
+        MIME_TYPES[extension] || "application/octet-stream"
+    });
+
+    res.end(file);
+  });
+}
+
+const server = http.createServer((req, res) => {
+  const pathname = new URL(
+    req.url,
+    "http://localhost"
+  ).pathname;
+
+  if (req.method === "GET" && pathname === "/api/health") {
+    return sendJson(res, 200, {
+      status: "ok",
+      provider: "Groq",
+      configured: Boolean(GROQ_API_KEY)
+    });
+  }
+
+  if (req.method === "GET" && pathname === "/api/models") {
+    return sendJson(res, 200, {
+      models: [
+        {
+          name: GROQ_MODEL,
+          model: GROQ_MODEL
+        }
+      ]
+    });
+  }
+
+  if (req.method === "POST" && pathname === "/api/chat") {
+    return handleChat(req, res);
+  }
+
+  if (req.method === "GET") {
+    return serveStatic(req, res);
+  }
+
+  return sendJson(res, 404, {
+    error: "Route not found"
+  });
 });
 
-// Send the main page
-app.get("/", (req, res) => {
-  res.sendFile(path.join(__dirname, "public", "index.html"));
-});
-
-app.listen(PORT, () => {
-  console.log(`Nebula AI running on port ${PORT}`);
+server.listen(PORT, () => {
+  console.log(`Nebula server running on port ${PORT}`);
   console.log("AI provider: Groq");
-  console.log(`Groq model: ${GROQ_MODEL}`);
+  console.log(`Model: ${GROQ_MODEL}`);
   console.log(
     `GROQ_API_KEY configured: ${Boolean(GROQ_API_KEY)}`
   );
