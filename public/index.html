@@ -2,139 +2,98 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nebula AI</title>
-  <link rel="stylesheet" href="/style.css" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <!-- SEO -->
+  <title>NEBULA - Your AI Chat Assistant</title>
+  <meta name="description" content="Meet NEBULA, your AI chat assistant. Ask questions, explore ideas, get help with tasks, and experience AI conversations in one place.">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://nebula-lc2i.onrender.com/">
+
+  <!-- Theme -->
+  <meta name="theme-color" content="#080b18">
+  <meta name="application-name" content="NEBULA">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="NEBULA - Your AI Chat Assistant">
+  <meta property="og:description" content="Explore ideas, ask questions and chat with NEBULA, your AI assistant.">
+  <meta property="og:url" content="https://nebula-lc2i.onrender.com/">
+
+  <!-- Twitter -->
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="NEBULA - Your AI Chat Assistant">
+  <meta name="twitter:description" content="Your AI assistant for questions, ideas and conversations.">
+
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="/style.css">
+
+  <meta name="color-scheme" content="dark">
 </head>
 
 <body>
-  <div class="app-shell">
+  <header class="header">
+    <div class="brand">
+      <h1>NEBULA</h1>
+      <span>Your AI universe</span>
+    </div>
+    <div class="status" id="status">Connecting...</div>
+  </header>
 
-    <!-- Sidebar -->
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-icon">✦</div>
-        <span>Nebula</span>
-      </div>
+  <main class="main">
+    <section class="welcome">
+      <h2>Welcome to NEBULA</h2>
+      <p>Your ideas. Your questions. Your AI assistant.</p>
+    </section>
 
-      <button id="newChat" class="new-chat">
-        <span>＋</span> New chat
-      </button>
-
-      <div class="sidebar-label">YOUR SPACE</div>
-
-      <div class="history-item">
-        <span>◈</span> Your conversations
-      </div>
-
-      <div class="sidebar-bottom">
-        <div class="profile">
-          <div class="profile-avatar">N</div>
-          <div>
-            <strong>Nebula AI</strong>
-            <small>Personal assistant</small>
-          </div>
-        </div>
-      </div>
-    </aside>
-
-    <!-- Main chat -->
-    <main class="chat-main">
-
-      <header class="topbar">
-        <div class="topbar-title">
-          <span class="mobile-brand">✦</span>
-          <span>AI Workspace</span>
-          <span class="online-dot"></span>
-        </div>
-
-        <div class="model-area">
-          <span class="model-label">MODEL</span>
-          <select id="modelSelect">
-            <option>Loading models...</option>
-          </select>
-        </div>
-      </header>
-
-      <!-- Messages -->
-      <section id="messages" class="messages">
-        <div class="welcome">
-          <div class="orb">
-            <div class="orb-core"></div>
-          </div>
-
-          <div class="welcome-tag">YOUR COGNITIVE CO-PILOT</div>
-
-          <h1>Welcome to your <span>universe.</span></h1>
-
-          <p>
-            Think, create, plan, and explore ideas with your personal AI.
-          </p>
-
-          <div class="suggestions">
-            <button class="suggestion-card" data-prompt="Explain how code works in simple terms">
-              <span class="suggestion-icon">⌘</span>
-              <strong>Explain the Code</strong>
-              <small>Understand something new, one step at a time.</small>
-            </button>
-
-            <button class="suggestion-card" data-prompt="Help me make a plan for my next project">
-              <span class="suggestion-icon">◷</span>
-              <strong>Plan a Project</strong>
-              <small>Turn your ideas into a clear plan.</small>
-            </button>
-
-            <button class="suggestion-card" data-prompt="Give me creative ideas for a website">
-              <span class="suggestion-icon">✧</span>
-              <strong>Brainstorm Ideas</strong>
-              <small>Discover fresh possibilities.</small>
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Composer -->
-      <div class="composer-area">
-        <form id="chatForm" class="composer">
-          <textarea
-            id="prompt"
-            placeholder="Ask anything, or share an idea..."
-            rows="1"
-            required
-          ></textarea>
-
-          <div class="composer-bottom">
-            <div class="composer-tools">
-              <span class="tool-chip">✦ <span>AI Chat</span></span>
-              <span class="tool-chip">◉ <span>Local model</span></span>
-            </div>
-
-            <button type="submit" class="send-button" aria-label="Send message">
-              <span>↑</span>
-            </button>
-          </div>
-        </form>
-
-        <div id="status" class="status">
-          Your AI runs locally on your device.
+    <section class="chat-container" aria-label="NEBULA chat">
+      <div
+        id="chat-messages"
+        class="chat-messages"
+        aria-live="polite"
+        aria-label="Conversation"
+      >
+        <div class="message assistant">
+          <strong>NEBULA</strong>
+          <p>Hello! How can I help you today?</p>
         </div>
       </div>
 
-    </main>
-  </div>
+      <form id="chat-form" class="chat-form">
+        <label class="sr-only" for="user-input">
+          Type your message
+        </label>
 
-  <script src="/app.js"></script>
+        <input
+          id="user-input"
+          type="text"
+          placeholder="Ask NEBULA anything..."
+          autocomplete="off"
+          required
+        >
 
-  <script>
-    // Suggestion cards fill the prompt and send it.
-    document.querySelectorAll(".suggestion-card").forEach((card) => {
-      card.addEventListener("click", () => {
-        const prompt = document.getElementById("prompt");
-        prompt.value = card.dataset.prompt;
-        prompt.focus();
-      });
-    });
-  </script>
+        <button type="submit" id="send-button">
+          Send
+        </button>
+      </form>
+    </section>
+
+    <section class="about">
+      <h2>Explore with NEBULA</h2>
+      <p>
+        NEBULA is an AI chatbot designed to help you
+        explore ideas, find information and have
+        useful conversations.
+      </p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>© 2026 NEBULA. All rights reserved.</p>
+    <p>Powered by AI.</p>
+  </footer>
+
+  <script src="/app.js" defer></script>
 </body>
 </html>
