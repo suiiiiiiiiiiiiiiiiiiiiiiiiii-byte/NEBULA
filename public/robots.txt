@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://nebula-lc2i.onrender.com/sitemap.xml
