@@ -4,96 +4,116 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#080b16">
 
-  <!-- SEO -->
-  <title>NEBULA - Your AI Chat Assistant</title>
-  <meta name="description" content="Meet NEBULA, your AI chat assistant. Ask questions, explore ideas, get help with tasks, and experience AI conversations in one place.">
+  <title>NEBULA — Your AI Universe</title>
+  <meta name="description" content="Explore ideas, ask questions and discover new possibilities with NEBULA, your intelligent AI assistant.">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://nebula-lc2i.onrender.com/">
 
-  <!-- Theme -->
-  <meta name="theme-color" content="#080b18">
-  <meta name="application-name" content="NEBULA">
-
-  <!-- Open Graph -->
   <meta property="og:type" content="website">
-  <meta property="og:title" content="NEBULA - Your AI Chat Assistant">
-  <meta property="og:description" content="Explore ideas, ask questions and chat with NEBULA, your AI assistant.">
+  <meta property="og:title" content="NEBULA — Your AI Universe">
+  <meta property="og:description" content="Explore ideas and discover new possibilities with NEBULA.">
   <meta property="og:url" content="https://nebula-lc2i.onrender.com/">
 
-  <!-- Twitter -->
-  <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="NEBULA - Your AI Chat Assistant">
-  <meta name="twitter:description" content="Your AI assistant for questions, ideas and conversations.">
-
-  <!-- Stylesheet -->
+  <title>NEBULA</title>
   <link rel="stylesheet" href="/style.css">
-
-  <meta name="color-scheme" content="dark">
+  <script src="/app.js" defer></script>
 </head>
 
 <body>
-  <header class="header">
-    <div class="brand">
-      <h1>NEBULA</h1>
-      <span>Your AI universe</span>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+
+  <header class="topbar">
+    <a href="/" class="brand" aria-label="NEBULA home">
+      <span class="brand-symbol">✦</span>
+      <span>NEBULA</span>
+    </a>
+
+    <div class="header-right">
+      <span class="status-dot"></span>
+      <span class="status-text">READY</span>
     </div>
-    <div class="status" id="status">Connecting...</div>
   </header>
 
-  <main class="main">
-    <section class="welcome">
-      <h2>Welcome to NEBULA</h2>
-      <p>Your ideas. Your questions. Your AI assistant.</p>
+  <main class="main-container">
+    <section class="hero" id="welcome">
+      <div class="eyebrow">
+        <span class="eyebrow-line"></span>
+        YOUR INTELLIGENT COMPANION
+        <span class="eyebrow-line"></span>
+      </div>
+
+      <h1>Explore beyond<br><span>the ordinary.</span></h1>
+
+      <p class="hero-description">
+        Ideas begin with questions. Discover what's possible with NEBULA.
+      </p>
     </section>
 
-    <section class="chat-container" aria-label="NEBULA chat">
-      <div
-        id="chat-messages"
-        class="chat-messages"
-        aria-live="polite"
-        aria-label="Conversation"
-      >
+    <section class="chat-panel" aria-label="NEBULA conversation">
+      <div class="chat-heading">
+        <div class="chat-heading-left">
+          <div class="avatar">✦</div>
+          <div>
+            <h2>NEBULA AI</h2>
+            <span class="assistant-status">Here to help you explore</span>
+          </div>
+        </div>
+        <span class="online-indicator">● ONLINE</span>
+      </div>
+
+      <div id="chat-messages" class="chat-messages" aria-live="polite">
         <div class="message assistant">
-          <strong>NEBULA</strong>
-          <p>Hello! How can I help you today?</p>
+          <div class="message-avatar">✦</div>
+          <div class="message-content">
+            <span class="message-author">NEBULA</span>
+            <div class="message-bubble">
+              Welcome to NEBULA. I'm ready to explore ideas, answer questions
+              and help you create something extraordinary. What's on your mind?
+            </div>
+          </div>
         </div>
       </div>
 
+      <div class="suggestions" id="suggestions">
+        <button class="suggestion" type="button" data-prompt="Explain something fascinating about space.">
+          ✧ Explore space
+        </button>
+        <button class="suggestion" type="button" data-prompt="Give me an interesting creative project idea.">
+          ◇ Get creative
+        </button>
+        <button class="suggestion" type="button" data-prompt="Teach me something new today.">
+          ⌘ Learn something
+        </button>
+      </div>
+
       <form id="chat-form" class="chat-form">
-        <label class="sr-only" for="user-input">
-          Type your message
-        </label>
-
-        <input
+        <textarea
           id="user-input"
-          type="text"
-          placeholder="Ask NEBULA anything..."
-          autocomplete="off"
+          placeholder="Message NEBULA..."
+          rows="1"
+          maxlength="12000"
+          aria-label="Your message"
           required
-        >
+        ></textarea>
 
-        <button type="submit" id="send-button">
-          Send
+        <button id="send-button" class="send-button" type="submit" aria-label="Send message">
+          <span>↑</span>
         </button>
       </form>
+
+      <div class="input-footer">
+        <span>NEBULA · YOUR AI UNIVERSE</span>
+        <span>ENTER TO SEND · SHIFT + ENTER FOR NEW LINE</span>
+      </div>
     </section>
 
-    <section class="about">
-      <h2>Explore with NEBULA</h2>
-      <p>
-        NEBULA is an AI chatbot designed to help you
-        explore ideas, find information and have
-        useful conversations.
-      </p>
-    </section>
+    <footer class="footer">
+      <span>© 2026 NEBULA</span>
+      <span>BUILT TO EXPLORE WHAT'S POSSIBLE.</span>
+    </footer>
   </main>
-
-  <footer class="footer">
-    <p>© 2026 NEBULA. All rights reserved.</p>
-    <p>Powered by AI.</p>
-  </footer>
-
-  <script src="/app.js" defer></script>
 </body>
 </html>

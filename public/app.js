@@ -1,121 +1,156 @@
 
-const messagesElement = document.getElementById("messages");
-const promptElement = document.getElementById("prompt");
-const form = document.getElementById("chatForm");
-const sendButton = document.querySelector("#sendButton, .send-button");
-const modelSelect = document.getElementById("modelSelect");
-const statusElement = document.getElementById("status");
+const form = document.getElementById("chat-form");
+const input = document.getElementById("user-input");
+const messages = document.getElementById("chat-messages");
+const sendButton = document.getElementById("send-button");
+const suggestions = document.getElementById("suggestions");
 
-let history = [];
+let isSending = false;
 
-function addMessage(role, content) {
+function scrollToBottom() {
+  messages.scrollTop = messages.scrollHeight;
+}
+
+function createMessage(text, sender) {
   const message = document.createElement("div");
-  message.className = `message ${role}`;
-  message.textContent = content;
-  messagesElement.appendChild(message);
-  messagesElement.scrollTop = messagesElement.scrollHeight;
-  return message;
-}
+  message.className = `message ${sender}`;
 
-function showWelcome() {
-  messagesElement.innerHTML = `
-    <div class="welcome">
-      <div class="welcome-icon">✦</div>
-      <h1>What can I help with?</h1>
-      <p>Your own AI. Your own space.</p>
-    </div>
-  `;
-}
+  const content = document.createElement("div");
+  content.className = "message-content";
 
-async function loadModels() {
-  try {
-    const response = await fetch("/api/models");
-    if (!response.ok) throw new Error("Ollama is not responding");
+  const author = document.createElement("span");
+  author.className = "message-author";
+  author.textContent = sender === "user" ? "YOU" : "NEBULA";
 
-    const data = await response.json();
-    modelSelect.innerHTML = "";
+  const bubble = document.createElement("div");
+  bubble.className = "message-bubble";
 
-    if (!data.models || data.models.length === 0) {
-      statusElement.textContent = "No Ollama models found. Download one first.";
-      return;
-    }
+  // Render text safely without interpreting HTML.
+  bubble.textContent = text;
 
-    data.models.forEach((model) => {
-      const option = document.createElement("option");
-      option.value = model.name;
-      option.textContent = model.name;
-      modelSelect.appendChild(option);
-    });
-
-    statusElement.textContent = "Connected to Ollama";
-  } catch {
-    statusElement.textContent =
-      "Can't connect to Ollama. Make sure Ollama is running.";
-  }
-}
-
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-
-  const text = promptElement.value.trim();
-  const model = modelSelect.value;
-
-  if (!text || !model) return;
-
-  if (history.length === 0) {
-    messagesElement.innerHTML = "";
+  if (sender === "assistant") {
+    const avatar = document.createElement("div");
+    avatar.className = "message-avatar";
+    avatar.textContent = "✦";
+    message.appendChild(avatar);
   }
 
-  history.push({ role: "user", content: text });
-  addMessage("user", text);
+  content.appendChild(author);
+  content.appendChild(bubble);
+  message.appendChild(content);
 
-  promptElement.value = "";
+  messages.appendChild(message);
+  scrollToBottom();
+
+  return bubble;
+}
+
+function showTyping() {
+  const typing = document.createElement("div");
+  typing.className = "typing";
+  typing.id = "typing-indicator";
+  typing.textContent = "NEBULA is thinking...";
+  messages.appendChild(typing);
+  scrollToBottom();
+}
+
+function removeTyping() {
+  document.getElementById("typing-indicator")?.remove();
+}
+
+async function sendMessage(text) {
+  if (!text || isSending) return;
+
+  isSending = true;
   sendButton.disabled = true;
-  statusElement.textContent = "Thinking...";
 
-  const thinking = addMessage("assistant", "Thinking...");
+  createMessage(text, "user");
+  input.value = "";
+  input.style.height = "auto";
+
+  if (suggestions) {
+    suggestions.style.display = "none";
+  }
+
+  showTyping();
 
   try {
     const response = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({
-        model,
-        messages: history,
-        stream: false,
-      }),
+        message: text
+      })
     });
 
     const data = await response.json();
 
     if (!response.ok) {
-      throw new Error(data.error || "Chat request failed");
+      throw new Error(
+        data.error || `Request failed (${response.status})`
+      );
     }
 
-    const reply = data.message?.content || "No response received.";
-    history.push({ role: "assistant", content: reply });
-    thinking.textContent = reply;
-    statusElement.textContent = "Connected to Ollama";
+    removeTyping();
+
+    const reply =
+      data.reply ??
+      data.response ??
+      data.message ??
+      data.choices?.[0]?.message?.content;
+
+    if (typeof reply !== "string" || !reply.trim()) {
+      throw new Error("The assistant returned an empty response.");
+    }
+
+    createMessage(reply, "assistant");
+
   } catch (error) {
-    thinking.textContent = "Sorry, I couldn't get a response.";
-    statusElement.textContent = error.message;
+    removeTyping();
+
+    createMessage(
+      `I couldn't complete that request. ${error.message || "Please try again."}`,
+      "assistant"
+    );
+
+    console.error("Chat error:", error);
+
   } finally {
+    isSending = false;
     sendButton.disabled = false;
-    promptElement.focus();
+    input.focus();
+  }
+}
+
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+
+  const text = input.value.trim();
+
+  if (text) {
+    sendMessage(text);
   }
 });
 
-document.getElementById("newChat").addEventListener("click", () => {
-  history = [];
-  showWelcome();
-  statusElement.textContent = "New chat";
+input.addEventListener("input", () => {
+  input.style.height = "auto";
+  input.style.height =
+    Math.min(input.scrollHeight, 180) + "px";
 });
 
-promptElement.addEventListener("keydown", (event) => {
+input.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     form.requestSubmit();
   }
 });
 
-loadModels();
+suggestions?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-prompt]");
+
+  if (button) {
+    sendMessage(button.dataset.prompt);
+  }
+});
