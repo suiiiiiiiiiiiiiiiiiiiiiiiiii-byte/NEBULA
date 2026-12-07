@@ -1,28 +1,24 @@
-
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
 
 const PORT = process.env.PORT || 3000;
-const GROQ_API_KEY = process.env.GROQ_API_KEY;
-const GROQ_MODEL =
-  process.env.GROQ_MODEL || "openai/gpt-oss-120b";
+const API_KEY = process.env.GROQ_API_KEY;
+const MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 
-const PUBLIC_DIR = path.resolve(__dirname, "public");
+const PUBLIC_DIR = path.join(__dirname, "public");
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
-  ".xml": "application/xml; charset=utf-8",
-  ".txt": "text/plain; charset=utf-8",
-  ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".ico": "image/x-icon"
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8"
 };
 
 function sendJSON(res, status, data) {
@@ -34,76 +30,7 @@ function sendJSON(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-function serveStatic(req, res, pathname) {
-  let decodedPath;
-
-  try {
-    decodedPath = decodeURIComponent(pathname);
-  } catch {
-    sendJSON(res, 400, { error: "Invalid URL" });
-    return;
-  }
-
-  if (decodedPath.includes("\0")) {
-    sendJSON(res, 400, { error: "Invalid path" });
-    return;
-  }
-
-  if (decodedPath === "/") {
-    decodedPath = "/index.html";
-  }
-
-  const filePath = path.resolve(
-    PUBLIC_DIR,
-    "." + decodedPath
-  );
-
-  // Prevent requests from accessing files outside public.
-  if (
-    filePath !== PUBLIC_DIR &&
-    !filePath.startsWith(PUBLIC_DIR + path.sep)
-  ) {
-    sendJSON(res, 403, { error: "Forbidden" });
-    return;
-  }
-
-  fs.stat(filePath, (statError, stats) => {
-    if (statError || !stats.isFile()) {
-      sendJSON(res, 404, { error: "File not found" });
-      return;
-    }
-
-    const extension = path.extname(filePath).toLowerCase();
-    const contentType =
-      MIME_TYPES[extension] || "application/octet-stream";
-
-    const headers = {
-      "Content-Type": contentType,
-      "Cache-Control": "no-cache"
-    };
-
-    res.writeHead(200, headers);
-
-    if (req.method === "HEAD") {
-      res.end();
-      return;
-    }
-
-    const stream = fs.createReadStream(filePath);
-
-    stream.on("error", () => {
-      if (!res.headersSent) {
-        sendJSON(res, 500, { error: "File read error" });
-      } else {
-        res.destroy();
-      }
-    });
-
-    stream.pipe(res);
-  });
-}
-
-async function readRequestBody(req) {
+function readBody(req) {
   return new Promise((resolve, reject) => {
     let body = "";
     let size = 0;
@@ -112,7 +39,7 @@ async function readRequestBody(req) {
       size += chunk.length;
 
       if (size > 1024 * 1024) {
-        reject(new Error("Request body too large"));
+        reject(new Error("Request too large."));
         req.destroy();
         return;
       }
@@ -124,7 +51,7 @@ async function readRequestBody(req) {
       try {
         resolve(JSON.parse(body || "{}"));
       } catch {
-        reject(new Error("Invalid JSON"));
+        reject(new Error("Invalid JSON request."));
       }
     });
 
@@ -133,153 +60,166 @@ async function readRequestBody(req) {
 }
 
 async function handleChat(req, res) {
-  if (!GROQ_API_KEY) {
+  if (!API_KEY) {
     return sendJSON(res, 500, {
-      error: "GROQ_API_KEY is not configured"
+      error: "AI service is not configured."
+    });
+  }
+
+  let body;
+
+  try {
+    body = await readBody(req);
+  } catch (error) {
+    return sendJSON(res, 400, {
+      error: error.message
+    });
+  }
+
+  const message = body.message;
+
+  if (typeof message !== "string" || !message.trim()) {
+    return sendJSON(res, 400, {
+      error: "Please enter a message."
+    });
+  }
+
+  if (message.length > 12000) {
+    return sendJSON(res, 400, {
+      error: "Message is too long."
     });
   }
 
   try {
-    const body = await readRequestBody(req);
-
-    let messages = body.messages;
-
-    if (!Array.isArray(messages)) {
-      if (typeof body.message === "string") {
-        messages = [
-          { role: "user", content: body.message }
-        ];
-      } else {
-        return sendJSON(res, 400, {
-          error: "A messages array or message string is required"
-        });
-      }
-    }
-
-    if (
-      messages.length === 0 ||
-      messages.some(
-        item =>
-          !item ||
-          !["system", "user", "assistant"].includes(item.role) ||
-          typeof item.content !== "string"
-      )
-    ) {
-      return sendJSON(res, 400, {
-        error: "Invalid messages format"
-      });
-    }
-
-    const groqResponse = await fetch(
+    const response = await fetch(
       "https://api.groq.com/openai/v1/chat/completions",
       {
         method: "POST",
         headers: {
-          "Authorization": `Bearer ${GROQ_API_KEY}`,
+          "Authorization": `Bearer ${API_KEY}`,
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          model: GROQ_MODEL,
-          messages,
+          model: MODEL,
+          messages: [
+            {
+              role: "system",
+              content: "You are NEBULA, a helpful, clear and friendly AI assistant."
+            },
+            {
+              role: "user",
+              content: message.trim()
+            }
+          ],
           temperature: 0.7,
-          max_tokens: 2048
+          max_completion_tokens: 2048
         })
       }
     );
 
-    const result = await groqResponse.json();
+    const result = await response.json();
 
-    if (!groqResponse.ok) {
-      console.error("Groq API error:", result);
+    if (!response.ok) {
+      console.error("AI provider error:", response.status, result);
 
-      return sendJSON(res, groqResponse.status, {
-        error:
-          result.error?.message ||
-          "Groq API request failed"
+      return sendJSON(res, 502, {
+        error: "The AI service could not complete your request. Please try again."
       });
     }
 
-    const answer =
-      result.choices?.[0]?.message?.content;
+    const reply = result.choices?.[0]?.message?.content;
 
-    if (typeof answer !== "string") {
+    if (typeof reply !== "string" || !reply.trim()) {
+      console.error("Unexpected AI response structure.");
+
       return sendJSON(res, 502, {
-        error: "Invalid response from Groq"
+        error: "The AI service returned an empty response."
       });
     }
 
     return sendJSON(res, 200, {
-      message: {
-        role: "assistant",
-        content: answer
-      },
-      done: true,
-      model: GROQ_MODEL
+      reply: reply.trim()
     });
 
   } catch (error) {
-    console.error("Chat error:", error);
+    console.error("Chat request failed:", error);
 
     return sendJSON(res, 500, {
-      error: error.message || "Chat request failed"
+      error: "Unable to connect to the AI service."
     });
   }
 }
 
-const server = http.createServer(async (req, res) => {
-  const parsedURL = new URL(
-    req.url,
-    `http://${req.headers.host || "localhost"}`
+function serveStatic(req, res) {
+  let pathname;
+
+  try {
+    pathname = decodeURIComponent(
+      new URL(req.url, "http://localhost").pathname
+    );
+  } catch {
+    return sendJSON(res, 400, {
+      error: "Invalid URL."
+    });
+  }
+
+  if (pathname === "/") {
+    pathname = "/index.html";
+  }
+
+  const filePath = path.resolve(
+    PUBLIC_DIR,
+    "." + pathname
   );
 
-  const pathname = parsedURL.pathname;
-
-  // Health check
   if (
-    pathname === "/api/health" &&
-    req.method === "GET"
+    !filePath.startsWith(PUBLIC_DIR + path.sep) &&
+    filePath !== path.join(PUBLIC_DIR, "index.html")
   ) {
-    return sendJSON(res, 200, {
-      status: "ok",
-      service: "Nebula",
-      model: GROQ_MODEL
+    return sendJSON(res, 403, {
+      error: "Access denied."
     });
   }
 
-  // Available model
-  if (
-    pathname === "/api/models" &&
-    req.method === "GET"
-  ) {
+  fs.readFile(filePath, (error, content) => {
+    if (error) {
+      return sendJSON(res, 404, {
+        error: "File not found."
+      });
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+
+    res.writeHead(200, {
+      "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+      "X-Content-Type-Options": "nosniff"
+    });
+
+    res.end(content);
+  });
+}
+
+const server = http.createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/api/health") {
     return sendJSON(res, 200, {
-      models: [GROQ_MODEL],
-      default: GROQ_MODEL
+      status: "online",
+      name: "NEBULA"
     });
   }
 
-  // AI chat
-  if (
-    pathname === "/api/chat" &&
-    req.method === "POST"
-  ) {
+  if (req.method === "POST" && req.url === "/api/chat") {
     return handleChat(req, res);
   }
 
-  // Static website files
-  if (
-    req.method === "GET" ||
-    req.method === "HEAD"
-  ) {
-    return serveStatic(req, res, pathname);
+  if (req.method === "GET") {
+    return serveStatic(req, res);
   }
 
   return sendJSON(res, 405, {
-    error: "Method not allowed"
+    error: "Method not allowed."
   });
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`Nebula running on port ${PORT}`);
-  console.log(`Model: ${GROQ_MODEL}`);
-  console.log(`Public directory: ${PUBLIC_DIR}`);
+  console.log(`NEBULA running on port ${PORT}`);
 });
