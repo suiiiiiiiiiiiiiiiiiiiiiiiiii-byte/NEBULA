@@ -4,116 +4,82 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#080b16">
-
-  <title>NEBULA — Your AI Universe</title>
-  <meta name="description" content="Explore ideas, ask questions and discover new possibilities with NEBULA, your intelligent AI assistant.">
-  <meta name="robots" content="index, follow">
-  <link rel="canonical" href="https://nebula-lc2i.onrender.com/">
-
-  <meta property="og:type" content="website">
-  <meta property="og:title" content="NEBULA — Your AI Universe">
-  <meta property="og:description" content="Explore ideas and discover new possibilities with NEBULA.">
-  <meta property="og:url" content="https://nebula-lc2i.onrender.com/">
-
-  <title>NEBULA</title>
+  <title>NEBULA AI</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
-
 <body>
-  <div class="ambient ambient-one"></div>
-  <div class="ambient ambient-two"></div>
+  <div class="nebula-layout">
+    <aside class="sidebar">
+      <div class="brand">✦ NEBULA</div>
 
-  <header class="topbar">
-    <a href="/" class="brand" aria-label="NEBULA home">
-      <span class="brand-symbol">✦</span>
-      <span>NEBULA</span>
-    </a>
+      <button id="newChat" class="new-chat">＋ New chat</button>
 
-    <div class="header-right">
-      <span class="status-dot"></span>
-      <span class="status-text">READY</span>
-    </div>
-  </header>
+      <nav>
+        <button class="nav-item active">✧ AI Assistant</button>
+        <button class="nav-item">▦ Projects</button>
+        <button class="nav-item">◇ Library</button>
+        <button class="nav-item">▤ Files</button>
+        <button class="nav-item">☆ Saved chats</button>
+        <button class="nav-item">⚙ Settings</button>
+      </nav>
 
-  <main class="main-container">
-    <section class="hero" id="welcome">
-      <div class="eyebrow">
-        <span class="eyebrow-line"></span>
-        YOUR INTELLIGENT COMPANION
-        <span class="eyebrow-line"></span>
-      </div>
+      <div class="history-heading">RECENT CHATS</div>
+      <div id="chatList" class="chat-list"></div>
 
-      <h1>Explore beyond<br><span>the ordinary.</span></h1>
+      <div class="sidebar-footer">NEBULA AI Workspace</div>
+    </aside>
 
-      <p class="hero-description">
-        Ideas begin with questions. Discover what's possible with NEBULA.
-      </p>
-    </section>
+    <main class="main-panel">
+      <header class="topbar">
+        <button id="openSidebar" class="icon-button">☰</button>
+        <span>AI Assistant</span>
+        <span class="status">● Online</span>
+      </header>
 
-    <section class="chat-panel" aria-label="NEBULA conversation">
-      <div class="chat-heading">
-        <div class="chat-heading-left">
-          <div class="avatar">✦</div>
-          <div>
-            <h2>NEBULA AI</h2>
-            <span class="assistant-status">Here to help you explore</span>
+      <section id="chatView" class="chat-view">
+        <div id="welcomeScreen" class="welcome-screen">
+          <div class="nebula-symbol">✦</div>
+          <h1>Welcome to NEBULA</h1>
+          <p>Your AI workspace. Think, create, and explore.</p>
+          <div class="suggestions">
+            <button class="suggestion-card" data-prompt="Help me brainstorm some creative ideas.">
+              ✦ Brainstorm ideas
+              <small>Explore something new</small>
+            </button>
+            <button class="suggestion-card" data-prompt="Teach me something interesting.">
+              ⌘ Learn something
+              <small>Make complex things simple</small>
+            </button>
+            <button class="suggestion-card" data-prompt="Help me write something.">
+              ✎ Write with AI
+              <small>Turn thoughts into words</small>
+            </button>
+            <button class="suggestion-card" data-prompt="Help me plan a project.">
+              ▦ Plan a project
+              <small>Organize your next steps</small>
+            </button>
           </div>
         </div>
-        <span class="online-indicator">● ONLINE</span>
-      </div>
 
-      <div id="chat-messages" class="chat-messages" aria-live="polite">
-        <div class="message assistant">
-          <div class="message-avatar">✦</div>
-          <div class="message-content">
-            <span class="message-author">NEBULA</span>
-            <div class="message-bubble">
-              Welcome to NEBULA. I'm ready to explore ideas, answer questions
-              and help you create something extraordinary. What's on your mind?
-            </div>
-          </div>
-        </div>
-      </div>
+        <div id="messages" class="messages"></div>
+      </section>
 
-      <div class="suggestions" id="suggestions">
-        <button class="suggestion" type="button" data-prompt="Explain something fascinating about space.">
-          ✧ Explore space
-        </button>
-        <button class="suggestion" type="button" data-prompt="Give me an interesting creative project idea.">
-          ◇ Get creative
-        </button>
-        <button class="suggestion" type="button" data-prompt="Teach me something new today.">
-          ⌘ Learn something
-        </button>
-      </div>
-
-      <form id="chat-form" class="chat-form">
+      <form id="chatForm" class="composer">
         <textarea
-          id="user-input"
+          id="messageInput"
           placeholder="Message NEBULA..."
           rows="1"
-          maxlength="12000"
-          aria-label="Your message"
           required
         ></textarea>
-
-        <button id="send-button" class="send-button" type="submit" aria-label="Send message">
-          <span>↑</span>
-        </button>
+        <button id="sendButton" type="submit">↑</button>
       </form>
 
-      <div class="input-footer">
-        <span>NEBULA · YOUR AI UNIVERSE</span>
-        <span>ENTER TO SEND · SHIFT + ENTER FOR NEW LINE</span>
-      </div>
-    </section>
-
-    <footer class="footer">
-      <span>© 2026 NEBULA</span>
-      <span>BUILT TO EXPLORE WHAT'S POSSIBLE.</span>
-    </footer>
-  </main>
+      <footer class="disclaimer">
+        NEBULA can make mistakes. Check important information.
+      </footer>
+    </main>
+  </div>
 </body>
 </html>
+

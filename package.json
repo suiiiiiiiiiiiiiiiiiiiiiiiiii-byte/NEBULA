@@ -1,14 +1,14 @@
-
 {
   "name": "nebula-ai",
   "version": "1.0.0",
-  "description": "Nebula AI chatbot",
+  "description": "NEBULA AI workspace",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node --watch server.js"
   },
-  "dependencies": {},
-  "devDependencies": {}
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "pg": "^8.23.1"
+  }
 }
-
