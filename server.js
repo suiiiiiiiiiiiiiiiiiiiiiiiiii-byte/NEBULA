@@ -166,7 +166,7 @@ async function createProject(req, res) {
 
     return sendJson(res, 201, { project: result.rows[0] });
   } catch (error) {
-    console.error("Create project error:", error.message);
+    console.error("Create project error:", error);
     return sendJson(res, 500, { error: "Could not create project." });
   }
 }
@@ -180,7 +180,7 @@ async function listProjects(res) {
 
     return sendJson(res, 200, { projects: result.rows });
   } catch (error) {
-    console.error("List projects error:", error.message);
+    console.error("List projects error:", error);
     return sendJson(res, 500, { error: "Could not load projects." });
   }
 }
