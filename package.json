@@ -1,7 +1,7 @@
+
 {
   "name": "nebula-ai",
-  "version": "1.0.0",
-  "description": "NEBULA AI workspace",
+  "version": "2.0.0",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -9,6 +9,6 @@
   },
   "dependencies": {
     "dotenv": "^16.4.7",
-    "pg": "^8.23.1"
+    "pg": "^8.13.1"
   }
 }

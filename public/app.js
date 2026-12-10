@@ -1,194 +1,246 @@
 
-console.log("NEBULA frontend loaded");
+const $ = id => document.getElementById(id);
 
-const API = {
-  chat: "/api/chat",
-  chats: "/api/chats"
-};
+const messages = $("messages");
+const input = $("messageInput");
+const form = $("chatForm");
+const chatList = $("chatList");
+const welcome = $("welcomeScreen");
+const imageInput = $("imageInput");
+const preview = $("uploadPreview");
 
-const input = document.getElementById("messageInput");
-const sendButton = document.getElementById("sendButton");
-const chatForm = document.getElementById("chatForm");
-const messages = document.getElementById("messages");
-const chatList = document.getElementById("chatList");
-const welcomeScreen = document.getElementById("welcomeScreen");
-const newChatButton = document.getElementById("newChat");
+let currentChat = null;
+let selectedImages = [];
 
-let currentChatId = null;
-let isSending = false;
-
-async function request(url, options = {}) {
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers
-    }
-  });
-
-  const data = await response.json().catch(() => ({}));
-
-  if (!response.ok) {
-    throw new Error(data.error || data.message || `HTTP ${response.status}`);
-  }
-
+async function api(url, options = {}) {
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Request failed");
   return data;
 }
 
-function displayMessage(role, content) {
-  const row = document.createElement("div");
-  row.className = `message ${role}-message`;
-
-  const bubble = document.createElement("div");
-  bubble.className = "message-content";
-  bubble.textContent = content;
-
-  row.appendChild(bubble);
-  messages.appendChild(row);
+function textMessage(role, text) {
+  welcome.hidden = true;
+  const article = document.createElement("article");
+  article.className = `message ${role}`;
+  const heading = document.createElement("strong");
+  heading.textContent = role === "user" ? "YOU" : "NEBULA";
+  const paragraph = document.createElement("p");
+  paragraph.textContent = text;
+  article.append(heading, paragraph);
+  messages.appendChild(article);
   messages.scrollTop = messages.scrollHeight;
-
-  return row;
+  return article;
 }
 
-async function createChat(title) {
-  const data = await request(API.chats, {
-    method: "POST",
-    body: JSON.stringify({
-      title: title.slice(0, 45) || "New Chat"
-    })
+function showGallery(items) {
+  const article = textMessage("assistant", "Visual examples");
+
+  const gallery = document.createElement("div");
+  gallery.className = "gallery";
+
+  items.forEach(item => {
+    const card = document.createElement("a");
+    card.href = item.source || item.url;
+    card.target = "_blank";
+    card.rel = "noopener noreferrer";
+
+    const image = document.createElement("img");
+    image.src = item.url;
+    image.alt = item.title || "Image";
+    image.loading = "lazy";
+    image.onerror = () => card.remove();
+
+    const caption = document.createElement("span");
+    caption.textContent = item.title || "View image";
+
+    card.append(image, caption);
+    gallery.appendChild(card);
   });
 
-  const chat = data.chat || data;
-
-  if (!chat.id) {
-    throw new Error("The server did not return a chat ID.");
-  }
-
-  currentChatId = chat.id;
-  return chat.id;
+  article.appendChild(gallery);
 }
 
-async function saveMessage(role, content) {
-  return request(`${API.chats}/${currentChatId}/messages`, {
-    method: "POST",
-    body: JSON.stringify({ role, content })
-  });
-}
-
-async function sendMessage(text) {
-  const message = String(text || "").trim();
-
-  if (!message || isSending) return;
-
-  isSending = true;
-  input.disabled = true;
-  sendButton.disabled = true;
-
-  welcomeScreen.hidden = true;
-  displayMessage("user", message);
-  input.value = "";
-
-  const typing = displayMessage("assistant", "NEBULA is thinking...");
-
-  try {
-    if (!currentChatId) {
-      await createChat(message);
-    }
-
-    await saveMessage("user", message);
-
-    const result = await request(API.chat, {
-      method: "POST",
-      body: JSON.stringify({ message })
-    });
-
-    const reply = result.reply || result.response;
-
-    if (!reply) {
-      throw new Error("The AI returned no reply.");
-    }
-
-    typing.remove();
-    displayMessage("assistant", reply);
-
-    await saveMessage("assistant", reply);
-    await loadChatList();
-
-  } catch (error) {
-    typing.remove();
-    displayMessage("assistant", `Error: ${error.message}`);
-    console.error("NEBULA error:", error);
-
-  } finally {
-    isSending = false;
-    input.disabled = false;
-    sendButton.disabled = false;
-    input.focus();
-  }
-}
-
-async function loadChatList() {
-  const data = await request(API.chats);
-  const chats = Array.isArray(data) ? data : data.chats || [];
-
+async function loadChats() {
+  const chats = await api("/api/chats");
   chatList.replaceChildren();
 
   chats.forEach(chat => {
     const button = document.createElement("button");
-    button.type = "button";
-    button.className = "history-item";
-    button.textContent = chat.title || "New Chat";
-
-    button.addEventListener("click", () => loadChat(chat.id));
-
+    button.textContent = chat.title;
+    button.onclick = () => openChat(chat.id);
     chatList.appendChild(button);
   });
 }
 
-async function loadChat(id) {
-  currentChatId = id;
+async function openChat(id) {
+  currentChat = id;
   messages.replaceChildren();
-  welcomeScreen.hidden = true;
+  const saved = await api(`/api/chats/${id}/messages`);
+  saved.forEach(m => textMessage(m.role, m.content));
+}
+
+async function saveMessage(role, content) {
+  if (!currentChat) return;
+  await api(`/api/chats/${currentChat}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ role, content })
+  });
+}
+
+$("newChat").onclick = async () => {
+  const chat = await api("/api/chats", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "New Chat" })
+  });
+
+  currentChat = chat.id;
+  messages.replaceChildren();
+  messages.appendChild(welcome);
+  welcome.hidden = false;
+  await loadChats();
+};
+
+$("attachButton").onclick = () => imageInput.click();
+
+imageInput.onchange = () => {
+  [...imageInput.files].forEach(file => {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) return;
+    if (file.size > 4 * 1024 * 1024 || selectedImages.length >= 3) return;
+    selectedImages.push(file);
+  });
+
+  preview.replaceChildren();
+  selectedImages.forEach(file => {
+    const image = document.createElement("img");
+    image.src = URL.createObjectURL(file);
+    image.className = "preview-image";
+    preview.appendChild(image);
+  });
+
+  imageInput.value = "";
+};
+
+function isVisual(text) {
+  return /\b(show|find|display|pictures|photos|images|visual examples)\b/i.test(text);
+}
+
+form.onsubmit = async event => {
+  event.preventDefault();
+
+  const message = input.value.trim();
+  if (!message && !selectedImages.length) return;
 
   try {
-    const data = await request(`${API.chats}/${id}/messages`);
-    const history = Array.isArray(data) ? data : data.messages || [];
+    if (!currentChat) {
+      const chat = await api("/api/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: (message || "Image chat").slice(0, 50) })
+      });
+      currentChat = chat.id;
+      await loadChats();
+    }
 
-    history.forEach(item => {
-      displayMessage(item.role, item.content);
+    textMessage("user", message || "Uploaded pictures");
+    await saveMessage("user", message || "[Image attachment]");
+
+    selectedImages.forEach(file => {
+      const image = document.createElement("img");
+      image.className = "uploaded-image";
+      image.src = URL.createObjectURL(file);
+      image.alt = file.name;
+      messages.lastElementChild.appendChild(image);
     });
 
+    selectedImages = [];
+    preview.replaceChildren();
+    input.value = "";
+
+    if (message && isVisual(message)) {
+      textMessage("assistant", "Searching for pictures...");
+      const query = message.replace(/\b(show|find|display|pictures|photos|images|visual examples|of|me|please)\b/gi, "").trim();
+      const data = await api(`/api/images?q=${encodeURIComponent(query || message)}`);
+      messages.lastElementChild.remove();
+
+      if (data.images.length) {
+        showGallery(data.images);
+        await saveMessage("assistant", `Found ${data.images.length} images.`);
+      } else {
+        textMessage("assistant", "No matching images found.");
+      }
+      return;
+    }
+
+    if (selectedImages.length) {
+      textMessage("assistant", "Picture analysis is not configured yet.");
+      return;
+    }
+
+    if (!message) return;
+
+    const data = await api("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message })
+    });
+
+    textMessage("assistant", data.reply);
+    await saveMessage("assistant", data.reply);
   } catch (error) {
-    displayMessage("assistant", `Couldn't load chat: ${error.message}`);
+    textMessage("assistant", error.message);
   }
-}
+};
 
-function startNewChat() {
-  currentChatId = null;
-  messages.replaceChildren();
-  welcomeScreen.hidden = false;
-  input.focus();
-}
-
-chatForm.addEventListener("submit", event => {
-  event.preventDefault();
-  sendMessage(input.value);
-});
-
-newChatButton.addEventListener("click", startNewChat);
-
-document.querySelectorAll("[data-prompt]").forEach(button => {
-  button.addEventListener("click", () => {
-    sendMessage(button.dataset.prompt);
+function switchPage(name) {
+  ["chat", "projects", "library", "settings"].forEach(page => {
+    $(`${page}Page`).hidden = page !== name;
   });
+  $("pageTitle").textContent = name[0].toUpperCase() + name.slice(1);
+  if (name === "projects") loadProjects();
+  if (name === "library") loadLibrary();
+}
+
+document.querySelectorAll("[data-page]").forEach(button => {
+  button.onclick = () => switchPage(button.dataset.page);
 });
 
-async function initialize() {
-  try {
-    await loadChatList();
-  } catch (error) {
-    console.error("Could not load saved chats:", error);
+async function loadProjects() {
+  const list = $("projectList");
+  list.replaceChildren();
+  const projects = await api("/api/projects");
+  projects.forEach(project => {
+    const item = document.createElement("p");
+    item.textContent = project.name;
+    list.appendChild(item);
+  });
+}
+
+$("projectForm").onsubmit = async event => {
+  event.preventDefault();
+  await api("/api/projects", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: $("projectName").value })
+  });
+  $("projectName").value = "";
+  await loadProjects();
+};
+
+async function loadLibrary() {
+  const list = $("libraryList");
+  list.textContent = "No files have been saved yet.";
+  const files = await api("/api/library");
+  if (files.length) {
+    list.replaceChildren();
+    files.forEach(file => {
+      const item = document.createElement("p");
+      item.textContent = `${file.name} (${file.file_type || "file"})`;
+      list.appendChild(item);
+    });
   }
 }
 
-initialize();
+loadChats().catch(console.error);

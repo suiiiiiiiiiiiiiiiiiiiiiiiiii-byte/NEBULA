@@ -3,83 +3,74 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NEBULA AI</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <div class="nebula-layout">
-    <aside class="sidebar">
-      <div class="brand">✦ NEBULA</div>
+  <aside class="sidebar">
+    <h2>✦ NEBULA</h2>
+    <button id="newChat">＋ New chat</button>
 
-      <button id="newChat" class="new-chat">＋ New chat</button>
+    <nav>
+      <button data-page="chat">✦ Chat</button>
+      <button data-page="projects">▦ Projects</button>
+      <button data-page="library">▤ Library</button>
+      <button data-page="settings">⚙ Settings</button>
+    </nav>
 
-      <nav>
-        <button class="nav-item active">✧ AI Assistant</button>
-        <button class="nav-item">▦ Projects</button>
-        <button class="nav-item">◇ Library</button>
-        <button class="nav-item">▤ Files</button>
-        <button class="nav-item">☆ Saved chats</button>
-        <button class="nav-item">⚙ Settings</button>
-      </nav>
+    <h3>Recent chats</h3>
+    <div id="chatList"></div>
+  </aside>
 
-      <div class="history-heading">RECENT CHATS</div>
-      <div id="chatList" class="chat-list"></div>
+  <main class="main">
+    <header>
+      <span id="pageTitle">NEBULA Workspace</span>
+      <span>AI workspace</span>
+    </header>
 
-      <div class="sidebar-footer">NEBULA AI Workspace</div>
-    </aside>
-
-    <main class="main-panel">
-      <header class="topbar">
-        <button id="openSidebar" class="icon-button">☰</button>
-        <span>AI Assistant</span>
-        <span class="status">● Online</span>
-      </header>
-
-      <section id="chatView" class="chat-view">
-        <div id="welcomeScreen" class="welcome-screen">
-          <div class="nebula-symbol">✦</div>
-          <h1>Welcome to NEBULA</h1>
-          <p>Your AI workspace. Think, create, and explore.</p>
-          <div class="suggestions">
-            <button class="suggestion-card" data-prompt="Help me brainstorm some creative ideas.">
-              ✦ Brainstorm ideas
-              <small>Explore something new</small>
-            </button>
-            <button class="suggestion-card" data-prompt="Teach me something interesting.">
-              ⌘ Learn something
-              <small>Make complex things simple</small>
-            </button>
-            <button class="suggestion-card" data-prompt="Help me write something.">
-              ✎ Write with AI
-              <small>Turn thoughts into words</small>
-            </button>
-            <button class="suggestion-card" data-prompt="Help me plan a project.">
-              ▦ Plan a project
-              <small>Organize your next steps</small>
-            </button>
-          </div>
+    <section id="chatPage" class="page">
+      <div id="messages" class="messages">
+        <div id="welcomeScreen" class="welcome">
+          <h1>Explore beyond the ordinary.</h1>
+          <p>Your AI workspace starts here.</p>
         </div>
-
-        <div id="messages" class="messages"></div>
-      </section>
+      </div>
 
       <form id="chatForm" class="composer">
-        <textarea
-          id="messageInput"
-          placeholder="Message NEBULA..."
-          rows="1"
-          required
-        ></textarea>
-        <button id="sendButton" type="submit">↑</button>
+        <input id="imageInput" type="file"
+          accept="image/png,image/jpeg,image/webp"
+          multiple hidden>
+        <button type="button" id="attachButton">＋</button>
+        <textarea id="messageInput"
+          placeholder="Message NEBULA..." rows="1"></textarea>
+        <button type="submit">↑</button>
       </form>
+      <div id="uploadPreview"></div>
+    </section>
 
-      <footer class="disclaimer">
-        NEBULA can make mistakes. Check important information.
-      </footer>
-    </main>
-  </div>
+    <section id="projectsPage" class="page" hidden>
+      <h1>Projects</h1>
+      <form id="projectForm">
+        <input id="projectName" placeholder="Project name" required>
+        <button>Create project</button>
+      </form>
+      <div id="projectList"></div>
+    </section>
+
+    <section id="libraryPage" class="page" hidden>
+      <h1>Library</h1>
+      <p>Saved files and resources will appear here.</p>
+      <div id="libraryList"></div>
+    </section>
+
+    <section id="settingsPage" class="page" hidden>
+      <h1>Settings</h1>
+      <p>NEBULA AI workspace settings.</p>
+    </section>
+  </main>
 </body>
 </html>
+
 

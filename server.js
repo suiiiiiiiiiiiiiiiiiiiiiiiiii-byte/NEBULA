@@ -4,454 +4,230 @@ require("dotenv").config();
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const { URL } = require("url");
 const { pool } = require("./db");
 
 const PORT = process.env.PORT || 3000;
-const API_KEY = process.env.GROQ_API_KEY;
-const MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
-const PUBLIC_DIR = path.join(__dirname, "public");
+const PUBLIC = path.join(__dirname, "public");
 
-const MIME_TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".svg": "image/svg+xml",
-  ".ico": "image/x-icon"
-};
-
-function sendJson(res, status, data) {
+function json(res, status, data) {
   res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store"
+    "Content-Type": "application/json"
   });
   res.end(JSON.stringify(data));
 }
 
-function readBody(req) {
+function body(req) {
   return new Promise((resolve, reject) => {
-    let body = "";
-    let size = 0;
-
+    let data = "";
     req.on("data", chunk => {
-      size += chunk.length;
-
-      if (size > 1000000) {
-        reject(new Error("Request too large."));
+      data += chunk;
+      if (data.length > 2_000_000) {
+        reject(new Error("Request too large"));
         req.destroy();
-        return;
       }
-
-      body += chunk;
     });
-
     req.on("end", () => {
       try {
-        resolve(JSON.parse(body || "{}"));
+        resolve(JSON.parse(data || "{}"));
       } catch {
-        reject(new Error("Invalid JSON."));
+        reject(new Error("Invalid JSON"));
       }
     });
-
     req.on("error", reject);
   });
 }
 
-function validId(value) {
-  return /^\d+$/.test(String(value));
-}
-
-// GROQ CHAT
-async function handleChat(req, res) {
-  if (!API_KEY) {
-    return sendJson(res, 503, {
-      error: "AI service is not configured."
-    });
-  }
-
-  let data;
-
-  try {
-    data = await readBody(req);
-  } catch (error) {
-    return sendJson(res, 400, { error: error.message });
-  }
-
-  const message =
-    typeof data.message === "string" ? data.message.trim() : "";
-
-  if (!message || message.length > 12000) {
-    return sendJson(res, 400, {
-      error: "Enter a message under 12,000 characters."
-    });
-  }
-
-  try {
-    const response = await fetch(
-      "https://api.groq.com/openai/v1/chat/completions",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${API_KEY}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          model: MODEL,
-          messages: [
-            {
-              role: "system",
-              content: "You are NEBULA, a helpful, clear and friendly AI assistant."
-            },
-            {
-              role: "user",
-              content: message
-            }
-          ],
-          temperature: 0.7,
-          max_completion_tokens: 2048
-        })
-      }
-    );
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      console.error("Groq error:", response.status);
-      return sendJson(res, 502, {
-        error: "The AI service could not complete your request."
-      });
-    }
-
-    const reply = result.choices?.[0]?.message?.content;
-
-    if (!reply) {
-      return sendJson(res, 502, {
-        error: "The AI returned an empty response."
-      });
-    }
-
-    return sendJson(res, 200, { reply });
-
-  } catch (error) {
-    console.error("Chat error:", error.message);
-    return sendJson(res, 502, {
-      error: "Could not connect to the AI service."
-    });
-  }
-}
-
-// CREATE PROJECT
-async function createProject(req, res) {
-  try {
-    const data = await readBody(req);
-    const name = typeof data.name === "string" ? data.name.trim() : "";
-    const description =
-      typeof data.description === "string" ? data.description.trim() : "";
-
-    if (!name || name.length > 120) {
-      return sendJson(res, 400, {
-        error: "Project name must be between 1 and 120 characters."
-      });
-    }
-
-    const result = await pool.query(
-      `INSERT INTO projects (name, description)
-       VALUES ($1, $2)
-       RETURNING *`,
-      [name, description]
-    );
-
-    return sendJson(res, 201, { project: result.rows[0] });
-  } catch (error) {
-    console.error("Create project error:", error);
-    return sendJson(res, 500, { error: "Could not create project." });
-  }
-}
-
-// LIST PROJECTS
-async function listProjects(res) {
-  try {
-    const result = await pool.query(
-      "SELECT * FROM projects ORDER BY created_at DESC"
-    );
-
-    return sendJson(res, 200, { projects: result.rows });
-  } catch (error) {
-    console.error("List projects error:", error);
-    return sendJson(res, 500, { error: "Could not load projects." });
-  }
-}
-
-// UPDATE PROJECT
-async function updateProject(req, res, id) {
-  if (!validId(id)) {
-    return sendJson(res, 400, { error: "Invalid project ID." });
-  }
-
-  try {
-    const data = await readBody(req);
-    const name = typeof data.name === "string" ? data.name.trim() : "";
-    const description =
-      typeof data.description === "string" ? data.description.trim() : "";
-
-    if (!name || name.length > 120) {
-      return sendJson(res, 400, { error: "Invalid project name." });
-    }
-
-    const result = await pool.query(
-      `UPDATE projects
-       SET name = $1, description = $2
-       WHERE id = $3
-       RETURNING *`,
-      [name, description, id]
-    );
-
-    if (!result.rowCount) {
-      return sendJson(res, 404, { error: "Project not found." });
-    }
-
-    return sendJson(res, 200, { project: result.rows[0] });
-  } catch (error) {
-    console.error("Update project error:", error.message);
-    return sendJson(res, 500, { error: "Could not update project." });
-  }
-}
-
-// DELETE PROJECT
-async function deleteProject(res, id) {
-  if (!validId(id)) {
-    return sendJson(res, 400, { error: "Invalid project ID." });
-  }
-
-  try {
-    const result = await pool.query(
-      "DELETE FROM projects WHERE id = $1 RETURNING id",
-      [id]
-    );
-
-    if (!result.rowCount) {
-      return sendJson(res, 404, { error: "Project not found." });
-    }
-
-    return sendJson(res, 200, { success: true });
-  } catch (error) {
-    console.error("Delete project error:", error.message);
-    return sendJson(res, 500, { error: "Could not delete project." });
-  }
-}
-
-// CREATE SAVED CHAT
-async function createChat(req, res) {
-  try {
-    const data = await readBody(req);
-    const title =
-      typeof data.title === "string" ? data.title.trim() : "New Chat";
-
-    const projectId = data.projectId || null;
-
-    if (title.length > 200) {
-      return sendJson(res, 400, { error: "Chat title is too long." });
-    }
-
-    if (projectId !== null && !validId(projectId)) {
-      return sendJson(res, 400, { error: "Invalid project ID." });
-    }
-
-    const result = await pool.query(
-      `INSERT INTO chats (title, project_id)
-       VALUES ($1, $2)
-       RETURNING *`,
-      [title || "New Chat", projectId]
-    );
-
-    return sendJson(res, 201, { chat: result.rows[0] });
-  } catch (error) {
-    console.error("Create chat error:", error.message);
-    return sendJson(res, 500, { error: "Could not create chat." });
-  }
-}
-
-// LIST SAVED CHATS
-async function listChats(res) {
-  try {
-    const result = await pool.query(
-      "SELECT * FROM chats ORDER BY updated_at DESC"
-    );
-
-    return sendJson(res, 200, { chats: result.rows });
-  } catch (error) {
-    console.error("List chats error:", error.message);
-    return sendJson(res, 500, { error: "Could not load chats." });
-  }
-}
-
-// SAVE A MESSAGE
-async function saveMessage(req, res, chatId) {
-  if (!validId(chatId)) {
-    return sendJson(res, 400, { error: "Invalid chat ID." });
-  }
-
-  try {
-    const data = await readBody(req);
-    const role = data.role;
-    const content =
-      typeof data.content === "string" ? data.content.trim() : "";
-
-    if (!["user", "assistant"].includes(role)) {
-      return sendJson(res, 400, { error: "Invalid message role." });
-    }
-
-    if (!content || content.length > 12000) {
-      return sendJson(res, 400, { error: "Invalid message content." });
-    }
-
-    const result = await pool.query(
-      `INSERT INTO messages (chat_id, role, content)
-       VALUES ($1, $2, $3)
-       RETURNING *`,
-      [chatId, role, content]
-    );
-
-    await pool.query(
-      "UPDATE chats SET updated_at = NOW() WHERE id = $1",
-      [chatId]
-    );
-
-    return sendJson(res, 201, { message: result.rows[0] });
-  } catch (error) {
-    console.error("Save message error:", error.message);
-    return sendJson(res, 500, { error: "Could not save message." });
-  }
-}
-
-// LOAD CHAT MESSAGES
-async function listMessages(res, chatId) {
-  if (!validId(chatId)) {
-    return sendJson(res, 400, { error: "Invalid chat ID." });
-  }
-
-  try {
-    const result = await pool.query(
-      `SELECT * FROM messages
-       WHERE chat_id = $1
-       ORDER BY created_at ASC`,
-      [chatId]
-    );
-
-    return sendJson(res, 200, { messages: result.rows });
-  } catch (error) {
-    console.error("Load messages error:", error.message);
-    return sendJson(res, 500, { error: "Could not load messages." });
-  }
-}
-
-// STATIC FILES
-function serveStatic(req, res) {
-  let pathname;
-
-  try {
-    pathname = decodeURIComponent(
-      new URL(req.url, "http://localhost").pathname
-    );
-  } catch {
-    res.writeHead(400);
-    return res.end("Bad request.");
-  }
-
-  const requestedPath =
-    pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-
-  const filePath = path.resolve(PUBLIC_DIR, requestedPath);
-
-  if (!filePath.startsWith(PUBLIC_DIR + path.sep)) {
-    res.writeHead(403);
-    return res.end("Forbidden.");
-  }
-
-  fs.readFile(filePath, (error, content) => {
-    if (error) {
-      res.writeHead(404);
-      return res.end("Page not found.");
-    }
-
-    res.writeHead(200, {
-      "Content-Type":
-        MIME_TYPES[path.extname(filePath).toLowerCase()] ||
-        "application/octet-stream"
-    });
-
-    res.end(content);
+async function images(query) {
+  const params = new URLSearchParams({
+    action: "query",
+    generator: "search",
+    gsrsearch: query,
+    gsrnamespace: "6",
+    gsrlimit: "8",
+    prop: "imageinfo",
+    iiprop: "url",
+    iiurlwidth: "700",
+    format: "json"
   });
+
+  const response = await fetch(
+    `https://commons.wikimedia.org/w/api.php?${params}`
+  );
+
+  if (!response.ok) throw new Error("Image provider unavailable");
+
+  const data = await response.json();
+
+  return Object.values(data.query?.pages || {})
+    .map(page => {
+      const info = page.imageinfo?.[0];
+      if (!info?.thumburl) return null;
+
+      return {
+        url: info.thumburl,
+        title: page.title.replace(/^File:/, ""),
+        source: info.descriptionurl
+      };
+    })
+    .filter(Boolean);
 }
 
-// ROUTER
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, "http://localhost");
-  const pathname = url.pathname;
+  const url = new URL(req.url, `http://${req.headers.host}`);
 
-  if (req.method === "OPTIONS") {
-    res.writeHead(204);
-    return res.end();
+  try {
+    if (url.pathname === "/api/health") {
+      return json(res, 200, { status: "ok" });
+    }
+
+    if (url.pathname === "/api/images" && req.method === "GET") {
+      const q = (url.searchParams.get("q") || "").trim();
+      if (!q || q.length > 150) {
+        return json(res, 400, { error: "Invalid query" });
+      }
+      return json(res, 200, { images: await images(q) });
+    }
+
+    if (url.pathname === "/api/chat" && req.method === "POST") {
+      const input = await body(req);
+      const message = String(input.message || "").trim();
+
+      if (!message) return json(res, 400, { error: "Message required" });
+
+      const response = await fetch(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            model: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
+            messages: [{ role: "user", content: message }]
+          })
+        }
+      );
+
+      const result = await response.json();
+      if (!response.ok) {
+        return json(res, 502, { error: "AI service failed" });
+      }
+
+      return json(res, 200, {
+        reply: result.choices?.[0]?.message?.content || ""
+      });
+    }
+
+    if (url.pathname === "/api/projects" && req.method === "GET") {
+      const result = await pool.query(
+        "SELECT * FROM projects ORDER BY created_at DESC"
+      );
+      return json(res, 200, result.rows);
+    }
+
+    if (url.pathname === "/api/projects" && req.method === "POST") {
+      const input = await body(req);
+      const result = await pool.query(
+        "INSERT INTO projects(name, description) VALUES($1,$2) RETURNING *",
+        [input.name || "New Project", input.description || ""]
+      );
+      return json(res, 201, result.rows[0]);
+    }
+
+    if (url.pathname === "/api/chats" && req.method === "GET") {
+      const result = await pool.query(
+        "SELECT * FROM chats ORDER BY updated_at DESC"
+      );
+      return json(res, 200, result.rows);
+    }
+
+    if (url.pathname === "/api/chats" && req.method === "POST") {
+      const input = await body(req);
+      const result = await pool.query(
+        "INSERT INTO chats(title, project_id) VALUES($1,$2) RETURNING *",
+        [input.title || "New Chat", input.project_id || null]
+      );
+      return json(res, 201, result.rows[0]);
+    }
+
+    const match = url.pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
+
+    if (match && req.method === "GET") {
+      const result = await pool.query(
+        "SELECT * FROM messages WHERE chat_id=$1 ORDER BY created_at",
+        [match[1]]
+      );
+      return json(res, 200, result.rows);
+    }
+
+    if (match && req.method === "POST") {
+      const input = await body(req);
+      const result = await pool.query(
+        "INSERT INTO messages(chat_id,role,content) VALUES($1,$2,$3) RETURNING *",
+        [match[1], input.role, input.content || ""]
+      );
+      await pool.query(
+        "UPDATE chats SET updated_at=NOW() WHERE id=$1",
+        [match[1]]
+      );
+      return json(res, 201, result.rows[0]);
+    }
+
+    if (url.pathname === "/api/library" && req.method === "GET") {
+      const result = await pool.query(
+        "SELECT id,name,file_type,created_at FROM library ORDER BY created_at DESC"
+      );
+      return json(res, 200, result.rows);
+    }
+
+    if (url.pathname === "/api/library" && req.method === "POST") {
+      const input = await body(req);
+      if (!input.name || !input.file_data) {
+        return json(res, 400, { error: "File data required" });
+      }
+      return json(res, 400, {
+        error: "File storage is not enabled in this baseline"
+      });
+    }
+
+    if (req.method === "GET") {
+      const requested = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+      const file = path.resolve(PUBLIC, requested);
+
+      if (!file.startsWith(PUBLIC + path.sep)) {
+        return json(res, 403, { error: "Forbidden" });
+      }
+
+      fs.readFile(file, (error, content) => {
+        if (error) {
+          res.writeHead(404);
+          return res.end("Not found");
+        }
+
+        const ext = path.extname(file);
+        const types = {
+          ".html": "text/html",
+          ".css": "text/css",
+          ".js": "application/javascript"
+        };
+
+        res.writeHead(200, {
+          "Content-Type": types[ext] || "application/octet-stream"
+        });
+        res.end(content);
+      });
+      return;
+    }
+
+    json(res, 404, { error: "Not found" });
+  } catch (error) {
+    console.error(error.message);
+    if (!res.headersSent) json(res, 500, { error: "Server error" });
   }
-
-  if (req.method === "GET" && pathname === "/api/health") {
-    return sendJson(res, 200, {
-      status: "ok",
-      aiConfigured: Boolean(API_KEY)
-    });
-  }
-
-  if (req.method === "POST" && pathname === "/api/chat") {
-    return handleChat(req, res);
-  }
-
-  if (pathname === "/api/projects" && req.method === "GET") {
-    return listProjects(res);
-  }
-
-  if (pathname === "/api/projects" && req.method === "POST") {
-    return createProject(req, res);
-  }
-
-  const projectMatch = pathname.match(/^\/api\/projects\/(\d+)$/);
-
-  if (projectMatch && req.method === "PUT") {
-    return updateProject(req, res, projectMatch[1]);
-  }
-
-  if (projectMatch && req.method === "DELETE") {
-    return deleteProject(res, projectMatch[1]);
-  }
-
-  if (pathname === "/api/chats" && req.method === "GET") {
-    return listChats(res);
-  }
-
-  if (pathname === "/api/chats" && req.method === "POST") {
-    return createChat(req, res);
-  }
-
-  const messagesMatch = pathname.match(/^\/api\/chats\/(\d+)\/messages$/);
-
-  if (messagesMatch && req.method === "GET") {
-    return listMessages(res, messagesMatch[1]);
-  }
-
-  if (messagesMatch && req.method === "POST") {
-    return saveMessage(req, res, messagesMatch[1]);
-  }
-
-  if (req.method === "GET" && !pathname.startsWith("/api/")) {
-    return serveStatic(req, res);
-  }
-
-  return sendJson(res, 404, { error: "Route not found." });
 });
 
 server.listen(PORT, () => {
-  console.log(`NEBULA running on port ${PORT}`);
-  console.log(`Groq API key loaded: ${Boolean(API_KEY)}`);
+  console.log(`NEBULA running on ${PORT}`);
 });
