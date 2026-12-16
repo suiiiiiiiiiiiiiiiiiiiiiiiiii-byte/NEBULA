@@ -4,6 +4,8 @@ require("dotenv").config();
 const express = require("express");
 const path = require("path");
 const crypto = require("crypto");
+const dns = require("node:dns").promises;
+const net = require("node:net");
 const bcrypt = require("bcryptjs");
 const multer = require("multer");
 const helmet = require("helmet");
@@ -429,6 +431,365 @@ app.post("/api/chats/:chatId/messages", requireAuth,
   })
 );
 
+
+// IMAGE SEARCH
+// Provider image files are relayed through this server so the browser does not
+// depend on third-party hotlink/referrer behavior. URLs are HMAC-signed.
+const IMAGE_PROXY_SECRET = process.env.DATABASE_URL || process.env.SESSION_SECRET || process.env.GROQ_API_KEY;
+const imageProxyLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 90,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many image loads. Please slow down." }
+});
+
+function makeImageProxyUrl(originalUrl) {
+  if (!IMAGE_PROXY_SECRET) throw new Error("Image proxy signing secret is not configured.");
+  const encoded = Buffer.from(originalUrl, "utf8").toString("base64url");
+  const signature = crypto.createHmac("sha256", IMAGE_PROXY_SECRET).update(encoded).digest("hex");
+  return `/api/images/proxy?u=${encoded}&s=${signature}`;
+}
+
+function isPrivateIp(address) {
+  const family = net.isIP(address);
+  if (family === 4) {
+    const octets = address.split(".").map(Number);
+    const [a, b] = octets;
+    return a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 198 && (b === 18 || b === 19));
+  }
+  if (family === 6) {
+    const ip = address.toLowerCase();
+    if (ip.startsWith("::ffff:")) return isPrivateIp(ip.slice(7));
+    return ip === "::" || ip === "::1" || ip.startsWith("fc") ||
+      ip.startsWith("fd") || /^fe[89ab]/.test(ip) || ip.startsWith("ff");
+  }
+  return true;
+}
+
+async function validatePublicImageUrl(value) {
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.username || url.password ||
+      !url.hostname || url.hostname === "localhost" || url.hostname.endsWith(".local") ||
+      url.hostname.endsWith(".internal")) {
+    throw new Error("Image URL is not an allowed public HTTPS address.");
+  }
+
+  const addresses = net.isIP(url.hostname)
+    ? [{ address: url.hostname }]
+    : await dns.lookup(url.hostname, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some(entry => isPrivateIp(entry.address))) {
+    throw new Error("Image host did not resolve to a public address.");
+  }
+  return url;
+}
+
+async function fetchImageSafely(initialUrl) {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= 3; hop += 1) {
+    await validatePublicImageUrl(currentUrl);
+    const response = await fetch(currentUrl, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+      headers: { Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.5", "User-Agent": "NEBULA-AI/1.0" }
+    });
+
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get("location");
+      if (!location || hop === 3) throw new Error("Image host redirected too many times.");
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    if (!response.ok) throw new Error(`Image host returned ${response.status}.`);
+
+    const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    if (!contentType.startsWith("image/")) throw new Error("The selected URL did not return an image.");
+    const declaredLength = Number(response.headers.get("content-length") || 0);
+    const maxBytes = 12 * 1024 * 1024;
+    if (declaredLength > maxBytes) throw new Error("Image is larger than the 12 MB limit.");
+
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("Image response was empty.");
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error("Image is larger than the 12 MB limit.");
+      }
+      chunks.push(Buffer.from(value));
+    }
+    if (!total) throw new Error("Image response was empty.");
+    return { buffer: Buffer.concat(chunks, total), contentType };
+  }
+  throw new Error("Could not retrieve image.");
+}
+
+app.get("/api/images/proxy", requireAuth, imageProxyLimiter, asyncRoute(async (req, res) => {
+  const encoded = typeof req.query.u === "string" ? req.query.u : "";
+  const signature = typeof req.query.s === "string" ? req.query.s : "";
+  if (!encoded || !/^[A-Za-z0-9_-]{1,4096}$/.test(encoded) || !/^[a-f0-9]{64}$/i.test(signature)) {
+    return res.status(400).json({ error: "Invalid image reference." });
+  }
+  if (!IMAGE_PROXY_SECRET) return res.status(503).json({ error: "Image proxy is not configured." });
+
+  const expected = crypto.createHmac("sha256", IMAGE_PROXY_SECRET).update(encoded).digest("hex");
+  const suppliedBuffer = Buffer.from(signature, "hex");
+  const expectedBuffer = Buffer.from(expected, "hex");
+  if (suppliedBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(suppliedBuffer, expectedBuffer)) {
+    return res.status(403).json({ error: "Invalid image signature." });
+  }
+
+  let originalUrl;
+  try {
+    originalUrl = Buffer.from(encoded, "base64url").toString("utf8");
+    if (Buffer.from(originalUrl, "utf8").toString("base64url") !== encoded) throw new Error("Invalid encoding.");
+    const image = await fetchImageSafely(originalUrl);
+    res.set({
+      "Content-Type": image.contentType,
+      "Content-Length": String(image.buffer.length),
+      "Cache-Control": "private, max-age=1800",
+      "X-Content-Type-Options": "nosniff"
+    });
+    res.send(image.buffer);
+  } catch (error) {
+    console.warn("NEBULA image proxy:", error.message);
+    res.status(502).json({ error: "This image source could not deliver the image. Try another result." });
+  }
+}));
+
+// Uses public search APIs plus optional Unsplash/Pexels credentials stored only on the server.
+const imageLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 12,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Image search is busy. Please try again shortly." }
+});
+
+async function fetchJson(url, options = {}) {
+  const response = await fetch(url, {
+    ...options,
+    signal: AbortSignal.timeout(9000)
+  });
+  if (!response.ok) throw new Error(`Provider returned ${response.status}`);
+  return response.json();
+}
+
+function validHttpUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function cleanImageResult(item) {
+  if (!item || !validHttpUrl(item.imageUrl) || !validHttpUrl(item.sourceUrl)) return null;
+  return {
+    title: String(item.title || "Untitled image").slice(0, 240),
+    imageUrl: item.imageUrl,
+    sourceUrl: item.sourceUrl,
+    provider: String(item.provider || "Image source").slice(0, 80),
+    creator: String(item.creator || "Creator not listed").slice(0, 160),
+    license: String(item.license || "See source page").slice(0, 100),
+    licenseUrl: validHttpUrl(item.licenseUrl) ? item.licenseUrl : null
+  };
+}
+
+async function searchOpenverse(query) {
+  const url = new URL("https://api.openverse.org/v1/images/");
+  url.searchParams.set("q", query);
+  url.searchParams.set("page_size", "8");
+  url.searchParams.set("mature", "false");
+  url.searchParams.set("filter_dead", "true");
+  const data = await fetchJson(url);
+  return (data.results || []).map(item => cleanImageResult({
+    title: item.title,
+    imageUrl: item.url,
+    sourceUrl: item.foreign_landing_url,
+    provider: `Openverse / ${item.source || item.provider || "collection"}`,
+    creator: item.creator,
+    license: [item.license, item.license_version].filter(Boolean).join(" "),
+    licenseUrl: item.license_url
+  })).filter(Boolean);
+}
+
+async function searchWikimedia(query) {
+  const url = new URL("https://commons.wikimedia.org/w/api.php");
+  url.searchParams.set("action", "query");
+  url.searchParams.set("generator", "search");
+  url.searchParams.set("gsrsearch", query);
+  url.searchParams.set("gsrnamespace", "6");
+  url.searchParams.set("gsrlimit", "8");
+  url.searchParams.set("prop", "imageinfo");
+  url.searchParams.set("iiprop", "url|extmetadata");
+  url.searchParams.set("iiurlwidth", "720");
+  url.searchParams.set("format", "json");
+  url.searchParams.set("origin", "*");
+  const data = await fetchJson(url, {
+    headers: { "User-Agent": "NEBULA-AI/1.0 (image search; educational use)" }
+  });
+  return Object.values(data.query?.pages || {}).map(page => {
+    const info = page.imageinfo?.[0];
+    const meta = info?.extmetadata || {};
+    const plain = value => String(value?.value || "").replace(/<[^>]*>/g, "").trim();
+    return cleanImageResult({
+      title: page.title?.replace(/^File:/, ""),
+      imageUrl: info?.thumburl || info?.url,
+      sourceUrl: info?.descriptionurl,
+      provider: "Wikimedia Commons",
+      creator: plain(meta.Artist) || "Creator not listed",
+      license: plain(meta.LicenseShortName) || "See source page",
+      licenseUrl: meta.LicenseUrl?.value
+    });
+  }).filter(Boolean);
+}
+
+async function searchNasa(query) {
+  const url = new URL("https://images-api.nasa.gov/search");
+  url.searchParams.set("q", query);
+  url.searchParams.set("media_type", "image");
+  url.searchParams.set("page_size", "8");
+  const data = await fetchJson(url);
+  return (data.collection?.items || []).map(item => {
+    const metadata = item.data?.[0] || {};
+    const preview = (item.links || []).find(link =>
+      link.rel === "preview" && validHttpUrl(link.href)
+    );
+    return cleanImageResult({
+      title: metadata.title,
+      imageUrl: preview?.href,
+      sourceUrl: `https://images.nasa.gov/details/${encodeURIComponent(metadata.nasa_id || "")}`,
+      provider: "NASA Image and Video Library",
+      creator: metadata.photographer || metadata.center || "NASA",
+      license: "NASA media; check source page"
+    });
+  }).filter(Boolean);
+}
+
+async function searchUnsplash(query) {
+  if (!process.env.UNSPLASH_ACCESS_KEY) return [];
+  const url = new URL("https://api.unsplash.com/search/photos");
+  url.searchParams.set("query", query);
+  url.searchParams.set("per_page", "8");
+  const data = await fetchJson(url, {
+    headers: { Authorization: `Client-ID ${process.env.UNSPLASH_ACCESS_KEY}` }
+  });
+  return (data.results || []).map(item => cleanImageResult({
+    title: item.alt_description || item.description || "Unsplash photograph",
+    imageUrl: item.urls?.regular,
+    sourceUrl: item.links?.html,
+    provider: "Unsplash",
+    creator: item.user?.name,
+    license: "Unsplash License",
+    licenseUrl: "https://unsplash.com/license"
+  })).filter(Boolean);
+}
+
+async function searchPexels(query) {
+  if (!process.env.PEXELS_API_KEY) return [];
+  const url = new URL("https://api.pexels.com/v1/search");
+  url.searchParams.set("query", query);
+  url.searchParams.set("per_page", "8");
+  const data = await fetchJson(url, {
+    headers: { Authorization: process.env.PEXELS_API_KEY }
+  });
+  return (data.photos || []).map(item => cleanImageResult({
+    title: item.alt || "Pexels photograph",
+    imageUrl: item.src?.large,
+    sourceUrl: item.url,
+    provider: "Pexels",
+    creator: item.photographer,
+    license: "Pexels License",
+    licenseUrl: "https://www.pexels.com/license/"
+  })).filter(Boolean);
+}
+
+function normalizeImageQuery(input) {
+  let query = String(input || "").trim();
+  query = query.replace(/^(?:please\s+)?(?:can you\s+)?(?:show|find|get|display|search for|look up|give me|send me)\s+(?:me\s+)?(?:some\s+)?(?:images?|pics?|pictures?|photos?|photographs?|wallpapers?|illustrations?|visuals?)\s+(?:of|for|about)\s+/i, "");
+  query = query.replace(/^(?:images?|pics?|pictures?|photos?|photographs?|wallpapers?|illustrations?|visuals?)\s+(?:of|for|about)\s+/i, "");
+  query = query.replace(/[?.!]+$/g, "").replace(/\s+/g, " ").trim();
+  return query.slice(0, 120);
+}
+
+const imageStopWords = new Set(["the", "and", "for", "with", "from", "about", "show", "find", "image", "images", "pic", "pics", "picture", "pictures", "photo", "photos", "wallpaper", "wallpapers", "please", "some", "me", "of", "a", "an", "in", "on", "at", "to", "give", "send"]);
+function imageTokens(value) {
+  return String(value || "").toLowerCase().normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/)
+    .filter(token => token.length > 2 && !imageStopWords.has(token));
+}
+function scoreImageResult(item, tokens) {
+  const titleTokens = new Set(imageTokens(item.title));
+  if (!tokens.length) return 1;
+  const matched = tokens.filter(token => titleTokens.has(token));
+  return matched.length / tokens.length;
+}
+
+app.get("/api/images/search", requireAuth, imageLimiter, asyncRoute(async (req, res) => {
+  const rawQuery = typeof req.query.q === "string" ? req.query.q : "";
+  const query = normalizeImageQuery(rawQuery);
+  if (query.length < 2) {
+    return res.status(400).json({ error: "Enter a subject to search images." });
+  }
+
+  const spaceQuery = /\b(nasa|space|telescope|astronaut|moon|mars|jupiter|saturn|planet|galaxy|nebula|rocket|spacecraft|earth|solar system)\b/i.test(query);
+  const providers = [
+    ["Openverse", () => searchOpenverse(query)],
+    ["Wikimedia Commons", () => searchWikimedia(query)],
+    ...(spaceQuery ? [["NASA", () => searchNasa(query)]] : []),
+    ["Unsplash", () => searchUnsplash(query)],
+    ["Pexels", () => searchPexels(query)]
+  ];
+
+  const settled = await Promise.allSettled(providers.map(([, search]) => search()));
+  const results = [];
+  const providerStatus = {};
+
+  settled.forEach((result, index) => {
+    const name = providers[index][0];
+    if (result.status === "fulfilled") {
+      providerStatus[name] = "ok";
+      results.push(...result.value);
+    } else {
+      providerStatus[name] = "unavailable";
+      console.warn(`NEBULA image provider ${name}:`, result.reason?.message || "request failed");
+    }
+  });
+
+  const seen = new Set();
+  const ranked = results.map(item => ({ item, score: scoreImageResult(item, imageTokens(query)) }))
+    .filter(entry => entry.score > 0)
+    .sort((a, b) => b.score - a.score);
+  const sourcePool = ranked.length ? ranked.map(entry => entry.item) : [];
+  const unique = sourcePool.filter(item => {
+    const key = item.imageUrl;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 8).map(item => ({
+    ...item,
+    imageUrl: makeImageProxyUrl(item.imageUrl)
+  }));
+
+  res.json({
+    query,
+    images: unique,
+    providers: providerStatus,
+    message: unique.length ? null : "No title-matched images were found. Try a more specific subject."
+  });
+}));
+
 // GROQ AI
 
 app.post("/api/chat", requireAuth, chatLimiter,
@@ -451,22 +812,33 @@ app.post("/api/chat", requireAuth, chatLimiter,
       return res.status(503).json({ error: "AI service is not configured." });
     }
 
+    // Keep the prompt comfortably below Groq's per-minute token budget.
+    // The latest user message is already saved by the frontend before this route runs.
     const history = await pool.query(
       `SELECT role, content
        FROM messages
        WHERE chat_id = $1
        ORDER BY created_at DESC
-       LIMIT 20`,
+       LIMIT 8`,
       [chatId]
     );
 
-    const messages = history.rows.reverse().map(item => ({
-      role: item.role,
-      content: item.content
-    }));
+    // Include at most the six most recent messages and 7,000 characters total.
+    // Clip unusually long messages from the beginning so the newest context survives.
+    const messages = [];
+    let remainingCharacters = 7000;
+    for (let i = history.rows.length - 1; i >= 0 && messages.length < 6; i -= 1) {
+      const item = history.rows[i];
+      if (!["user", "assistant"].includes(item.role)) continue;
+      const content = String(item.content || "").trim();
+      const clipped = content.length > 1800 ? content.slice(-1800) : content;
+      if (!clipped || clipped.length > remainingCharacters) continue;
+      messages.unshift({ role: item.role, content: clipped });
+      remainingCharacters -= clipped.length;
+    }
 
     if (!messages.length || messages[messages.length - 1].content !== message) {
-      messages.push({ role: "user", content: message });
+      messages.push({ role: "user", content: String(message).slice(-6000) });
     }
 
     const response = await fetch(
@@ -482,12 +854,12 @@ app.post("/api/chat", requireAuth, chatLimiter,
           messages: [
             {
               role: "system",
-              content: "You are NEBULA, a helpful AI assistant. Give clear, accurate, useful responses."
+              content: "You are NEBULA, a helpful AI assistant. Give clear, accurate, useful responses. Never invent URLs, citations, sources, or links. Only include a URL when you are confident it is a real, relevant destination; otherwise explain what source the user should look for without fabricating a link. Image searches are handled separately by NEBULA image search."
             },
             ...messages
           ],
           temperature: 0.7,
-          max_tokens: 2048
+          max_tokens: 1024
         })
       }
     );

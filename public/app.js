@@ -31,8 +31,14 @@ function safeUrl(value) {
 }
 
 function renderMessageContent(content = "") {
-  const text = String(content);
-  const pattern = /!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>"']+)/gi;
+  let text = String(content);
+  const galleries = [];
+  text = text.replace(/\[\[NEBULA_GALLERY:([^\]]+)\]\]/g, (_, payload) => {
+    const token = `NEBULA_GALLERY_PLACEHOLDER_${galleries.length}_END`;
+    galleries.push(renderImageGallery(payload));
+    return token;
+  });
+  const pattern = /!\[([^\]]*)\]\((https?:\/\/[^)\s]+|\/api\/images\/proxy\?[^)\s]+)\)|(https?:\/\/[^\s<>"']+)/gi;
   let result = "";
   let lastIndex = 0;
   let match;
@@ -62,7 +68,7 @@ function renderMessageContent(content = "") {
               <img src="${escapeHTML(cleanUrl)}"
                    alt="${escapeHTML(match[1] || "Image")}"
                    loading="lazy"
-                   referrerpolicy="no-referrer"
+                   referrerpolicy="strict-origin-when-cross-origin"
                    onerror="this.closest('figure').classList.add('image-error')">
             </a>
             ${markdownImage && match[1]
@@ -84,7 +90,11 @@ function renderMessageContent(content = "") {
   }
 
   result += escapeHTML(text.slice(lastIndex));
-  return result.replace(/\n/g, "<br>");
+  result = result.replace(/\n/g, "<br>");
+  galleries.forEach((gallery, index) => {
+    result = result.replace(`NEBULA_GALLERY_PLACEHOLDER_${index}_END`, gallery);
+  });
+  return result;
 }
 
 function dateLabel(value) {
@@ -432,6 +442,64 @@ async function saveMessage(role, content) {
   });
 }
 
+
+function isImageSearchRequest(message) {
+  const text = String(message || "").toLowerCase();
+  return /\b(images?|pics?|pictures?|photos?|photographs?|wallpapers?|illustrations?|visuals?)\b/.test(text) &&
+    /\b(show|find|get|display|search|see|want|need|give|send)\b/.test(text);
+}
+
+function imageSearchQuery(message) {
+  return String(message || "")
+    .replace(/^\s*(?:please\s+)?(?:can you\s+)?(?:show|find|get|display|search for|look up|give me|send me)\s+(?:me\s+)?(?:some\s+)?/i, "")
+    .replace(/\b(?:images?|pics?|pictures?|photos?|photographs?|wallpapers?|illustrations?|visuals?)\b/ig, " ")
+    .replace(/\b(?:of|for|about)\b/ig, " ")
+    .replace(/[?.!]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function imageResultsAsMarkdown(images, query) {
+  const usable = (images || []).slice(0, 8).filter(item =>
+    safeUrl(item.imageUrl) && safeUrl(item.sourceUrl)
+  );
+  if (!usable.length) {
+    return `## Image search: ${escapeHTML(query)}\n\nNo usable images were returned this time. Try a more specific subject or retry in a moment.`;
+  }
+  // Persist a compact structured marker; renderMessageContent turns it into a responsive gallery.
+  return `## Image results for ${query}\n\n[[NEBULA_GALLERY:${encodeURIComponent(JSON.stringify(usable))}]]`;
+}
+
+function renderImageGallery(encoded) {
+  try {
+    const items = JSON.parse(decodeURIComponent(encoded));
+    if (!Array.isArray(items)) return "";
+    const cards = items.slice(0, 8).map((item, index) => {
+      const imageUrl = safeUrl(item.imageUrl);
+      const sourceUrl = safeUrl(item.sourceUrl);
+      if (!imageUrl || !sourceUrl) return "";
+      const title = escapeHTML(item.title || `Image ${index + 1}`);
+      const provider = escapeHTML(item.provider || "Image source");
+      const creator = escapeHTML(item.creator || "Creator not listed");
+      const license = escapeHTML(item.license || "See source page");
+      return `<figure class="nebula-image-card">
+        <a href="${escapeHTML(sourceUrl)}" target="_blank" rel="noopener noreferrer" title="Open original source">
+          <img src="${escapeHTML(imageUrl)}" alt="${title}" loading="lazy" referrerpolicy="same-origin"
+            onerror="this.closest('figure').classList.add('image-error')">
+        </a>
+        <figcaption><strong>${title}</strong><span>${provider}</span>
+          <small>${creator} · ${license}</small>
+          <a class="nebula-image-source" href="${escapeHTML(sourceUrl)}" target="_blank" rel="noopener noreferrer">Open source ↗</a>
+        </figcaption><span class="image-error-label">IMAGE UNAVAILABLE</span>
+      </figure>`;
+    }).filter(Boolean).join("");
+    return cards ? `<div class="nebula-image-gallery">${cards}</div>` : "";
+  } catch (error) {
+    console.warn("NEBULA gallery could not be rendered:", error);
+    return "<p>Image results could not be displayed. Please search again.</p>";
+  }
+}
+
 // AI CHAT
 
 function renderChatMessages() {
@@ -487,17 +555,25 @@ async function sendChatMessage(event) {
     typing.textContent = "NEBULA CORE IS PROCESSING...";
     $("messages").appendChild(typing);
 
-    const data = await api("/api/chat", {
-      method: "POST",
-      body: JSON.stringify({ chatId: state.chatId, message })
-    });
+    let finalReply;
+    if (isImageSearchRequest(message)) {
+      // Image requests go directly to image providers. Groq must not answer with instructions instead.
+      const query = imageSearchQuery(message);
+      const imageData = await api(`/api/images/search?q=${encodeURIComponent(query)}`);
+      finalReply = imageResultsAsMarkdown(imageData.images || [], imageData.query || query);
+    } else {
+      const data = await api("/api/chat", {
+        method: "POST",
+        body: JSON.stringify({ chatId: state.chatId, message })
+      });
+      if (!data.reply) throw new Error("The AI returned an empty response.");
+      finalReply = data.reply;
+    }
 
     typing.remove();
 
-    if (!data.reply) throw new Error("The AI returned an empty response.");
-
-    await saveMessage("assistant", data.reply);
-    state.messages.push({ role: "assistant", content: data.reply });
+    await saveMessage("assistant", finalReply);
+    state.messages.push({ role: "assistant", content: finalReply });
     renderChatMessages();
     await loadChats();
   } catch (error) {
