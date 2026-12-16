@@ -3,74 +3,220 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NEBULA AI</title>
-  <link rel="stylesheet" href="/style.css">
-  <script src="/app.js" defer></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#070b18">
+  <meta name="description" content="NEBULA — Personal AI Command Center">
+  <title>NEBULA | Command Center</title>
+
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;600;700;800&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
+
 <body>
-  <aside class="sidebar">
-    <h2>✦ NEBULA</h2>
-    <button id="newChat">＋ New chat</button>
+  <div class="background-effects">
+    <div class="grid-overlay"></div>
+    <div class="scanline-overlay"></div>
+    <div class="ambient-glow glow-one"></div>
+    <div class="ambient-glow glow-two"></div>
+  </div>
 
-    <nav>
-      <button data-page="chat">✦ Chat</button>
-      <button data-page="projects">▦ Projects</button>
-      <button data-page="library">▤ Library</button>
-      <button data-page="settings">⚙ Settings</button>
-    </nav>
-
-    <h3>Recent chats</h3>
-    <div id="chatList"></div>
-  </aside>
-
-  <main class="main">
-    <header>
-      <span id="pageTitle">NEBULA Workspace</span>
-      <span>AI workspace</span>
-    </header>
-
-    <section id="chatPage" class="page">
-      <div id="messages" class="messages">
-        <div id="welcomeScreen" class="welcome">
-          <h1>Explore beyond the ordinary.</h1>
-          <p>Your AI workspace starts here.</p>
+  <!-- AUTHENTICATION -->
+  <section id="authScreen">
+    <div class="auth-card">
+      <div class="auth-emblem">
+        <div class="emblem-ring">
+          <span>N</span>
         </div>
       </div>
 
-      <form id="chatForm" class="composer">
-        <input id="imageInput" type="file"
-          accept="image/png,image/jpeg,image/webp"
-          multiple hidden>
-        <button type="button" id="attachButton">＋</button>
-        <textarea id="messageInput"
-          placeholder="Message NEBULA..." rows="1"></textarea>
-        <button type="submit">↑</button>
+      <div class="eyebrow">PERSONAL INTELLIGENCE SYSTEM</div>
+      <h1 class="auth-logo">NEBULA</h1>
+      <p class="auth-subtitle">NEXT GENERATION COMMAND INTERFACE</p>
+
+      <div class="auth-divider">
+        <span></span>
+        <small>SECURE ACCESS TERMINAL</small>
+        <span></span>
+      </div>
+
+      <h2 id="authTitle">NEBULA</h2>
+
+      <form id="authForm">
+        <label for="username">OPERATOR IDENTIFICATION</label>
+        <input
+          id="username"
+          name="username"
+          type="text"
+          placeholder="Enter operator name"
+          maxlength="40"
+          autocomplete="username"
+          required
+        >
+
+        <label for="password">ACCESS CREDENTIAL</label>
+        <input
+          id="password"
+          name="password"
+          type="password"
+          placeholder="Enter password"
+          autocomplete="current-password"
+          required
+        >
+
+        <button id="authSubmit" type="submit">
+          INITIALIZE SESSION
+        </button>
       </form>
-      <div id="uploadPreview"></div>
-    </section>
 
-    <section id="projectsPage" class="page" hidden>
-      <h1>Projects</h1>
-      <form id="projectForm">
-        <input id="projectName" placeholder="Project name" required>
-        <button>Create project</button>
-      </form>
-      <div id="projectList"></div>
-    </section>
+      <p id="authStatus" role="status" aria-live="polite"></p>
 
-    <section id="libraryPage" class="page" hidden>
-      <h1>Library</h1>
-      <p>Saved files and resources will appear here.</p>
-      <div id="libraryList"></div>
-    </section>
+      <div class="auth-switch">
+        <span id="switchText">New operator?</span>
+        <button id="switchAuth" type="button">Register</button>
+      </div>
 
-    <section id="settingsPage" class="page" hidden>
-      <h1>Settings</h1>
-      <p>NEBULA AI workspace settings.</p>
-    </section>
-  </main>
+      <div class="auth-footer">
+        <span class="pulse-dot"></span>
+        ENCRYPTED SESSION ENVIRONMENT
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN APPLICATION -->
+  <section id="appScreen" class="hidden">
+
+    <aside id="sidebar">
+      <div class="brand-area">
+        <div class="brand-icon">N</div>
+        <div>
+          <h1>NEBULA</h1>
+          <span>COMMAND SYSTEM</span>
+        </div>
+      </div>
+
+      <div class="sidebar-status">
+        <span class="pulse-dot"></span>
+        CORE SYSTEM ONLINE
+      </div>
+
+      <div class="sidebar-navigation">
+        <div class="nav-heading">COMMAND MODULES</div>
+
+        <button class="nav-btn active" data-page="projects">
+          <span class="nav-icon">◈</span>
+          <span>Dashboard</span>
+          <span class="nav-arrow">›</span>
+        </button>
+
+        <button class="nav-btn" data-page="chats">
+          <span class="nav-icon">⌘</span>
+          <span>AI Workspace</span>
+          <span class="nav-arrow">›</span>
+        </button>
+
+        <div class="nav-heading">DATA SYSTEMS</div>
+
+        <button class="nav-btn" data-page="files">
+          <span class="nav-icon">▤</span>
+          <span>Data Vault</span>
+          <span class="nav-arrow">›</span>
+        </button>
+
+        <button class="nav-btn" data-page="library">
+          <span class="nav-icon">▧</span>
+          <span>Knowledge Core</span>
+          <span class="nav-arrow">›</span>
+        </button>
+
+        <div class="nav-heading">OPERATIONS</div>
+
+        <button class="nav-btn" data-page="reminders">
+          <span class="nav-icon">◷</span>
+          <span>Reminders</span>
+          <span class="nav-arrow">›</span>
+        </button>
+
+        <button class="nav-btn" data-page="schedules">
+          <span class="nav-icon">◫</span>
+          <span>Schedules</span>
+          <span class="nav-arrow">›</span>
+        </button>
+
+        <div class="nav-heading">SYSTEM CONFIGURATION</div>
+
+        <button class="nav-btn" data-page="plugins">
+          <span class="nav-icon">⌬</span>
+          <span>Integrations</span>
+          <span class="nav-arrow">›</span>
+        </button>
+      </div>
+
+      <div class="sidebar-bottom">
+        <div class="operator-card">
+          <div class="operator-avatar">OP</div>
+          <div class="operator-info">
+            <span>ACTIVE OPERATOR</span>
+            <strong id="usernameDisplay">OPERATOR</strong>
+          </div>
+          <span class="pulse-dot"></span>
+        </div>
+
+        <button id="logoutBtn" class="logout-btn">
+          <span>⇥</span>
+          TERMINATE SESSION
+        </button>
+
+        <div class="sidebar-version">
+          NEBULA CORE // VERSION 3.0
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN WORKSPACE -->
+    <main id="mainWorkspace">
+
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobileMenu" aria-label="Toggle navigation">
+            ☰
+          </button>
+
+          <div class="breadcrumb">
+            <span>NEBULA</span>
+            <span class="breadcrumb-separator">/</span>
+            <strong id="pageTitle">COMMAND DASHBOARD</strong>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="topbar-system">
+            <span class="pulse-dot"></span>
+            SYSTEM ONLINE
+          </div>
+          <div class="topbar-clock" id="systemClock">
+            00:00:00
+          </div>
+        </div>
+      </header>
+
+      <div id="pageContent">
+        <div class="loading-panel">
+          <span class="pulse-dot"></span>
+          INITIALIZING NEBULA CORE...
+        </div>
+      </div>
+
+      <footer class="system-footer">
+        <span>NEBULA INTELLIGENCE NETWORK</span>
+        <span>ALL SYSTEMS NOMINAL</span>
+        <span>SECURE OPERATOR ENVIRONMENT</span>
+      </footer>
+
+    </main>
+  </section>
+
+  <script src="/app.js" defer></script>
 </body>
 </html>
-
-
