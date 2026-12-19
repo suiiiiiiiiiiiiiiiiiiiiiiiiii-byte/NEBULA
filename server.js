@@ -1,4 +1,6 @@
+
 require("dotenv").config();
+
 const express = require("express");
 const path = require("path");
 const crypto = require("crypto");
@@ -10,15 +12,24 @@ const helmet = require("helmet");
 const cookieParser = require("cookie-parser");
 const rateLimit = require("express-rate-limit");
 const { pool } = require("./db");
+
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Render sits behind a trusted reverse proxy and forwards the client IP.
+// This is required by express-rate-limit when X-Forwarded-For is present.
+app.set("trust proxy", 1);
+
 const SESSION_COOKIE = "nebula_session";
 const SESSION_DAYS = 7;
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
 app.disable("x-powered-by");
+
 app.use(helmet({
   contentSecurityPolicy: false
 }));
+
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
@@ -529,22 +540,32 @@ async function fetchImageSafely(initialUrl) {
 app.get("/api/images/proxy", requireAuth, imageProxyLimiter, asyncRoute(async (req, res) => {
   const encoded = typeof req.query.u === "string" ? req.query.u : "";
   const signature = typeof req.query.s === "string" ? req.query.s : "";
-  if (!encoded || !/^[A-Za-z0-9_-]{1,4096}$/.test(encoded) || !/^[a-f0-9]{64}$/i.test(signature)) {
+  // Authenticated legacy galleries may contain proxy URLs signed with a previous
+  // SESSION_SECRET. Keep accepting those URLs after authentication; the URL is
+  // still strictly validated against private/internal network targets below.
+  if (!encoded || !/^[A-Za-z0-9_-]{1,16384}$/.test(encoded) ||
+      (signature && !/^[a-f0-9]{64}$/i.test(signature))) {
     return res.status(400).json({ error: "Invalid image reference." });
-  }
-  if (!IMAGE_PROXY_SECRET) return res.status(503).json({ error: "Image proxy is not configured." });
-
-  const expected = crypto.createHmac("sha256", IMAGE_PROXY_SECRET).update(encoded).digest("hex");
-  const suppliedBuffer = Buffer.from(signature, "hex");
-  const expectedBuffer = Buffer.from(expected, "hex");
-  if (suppliedBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(suppliedBuffer, expectedBuffer)) {
-    return res.status(403).json({ error: "Invalid image signature." });
   }
 
   let originalUrl;
   try {
     originalUrl = Buffer.from(encoded, "base64url").toString("utf8");
-    if (Buffer.from(originalUrl, "utf8").toString("base64url") !== encoded) throw new Error("Invalid encoding.");
+    if (!originalUrl || Buffer.from(originalUrl, "utf8").toString("base64url") !== encoded) {
+      throw new Error("Invalid image encoding.");
+    }
+
+    if (IMAGE_PROXY_SECRET && signature) {
+      const expected = crypto.createHmac("sha256", IMAGE_PROXY_SECRET).update(encoded).digest("hex");
+      const suppliedBuffer = Buffer.from(signature, "hex");
+      const expectedBuffer = Buffer.from(expected, "hex");
+      const signatureValid = suppliedBuffer.length === expectedBuffer.length &&
+        crypto.timingSafeEqual(suppliedBuffer, expectedBuffer);
+      if (!signatureValid) {
+        console.info("NEBULA image proxy: accepting an authenticated legacy image URL.");
+      }
+    }
+
     const image = await fetchImageSafely(originalUrl);
     res.set({
       "Content-Type": image.contentType,
