@@ -509,12 +509,7 @@ async function fetchImageSafely(initialUrl) {
       currentUrl = new URL(location, currentUrl).toString();
       continue;
     }
-    if (!response.ok) {
-      const upstreamStatus = response.status;
-      const error = new Error(`Image host returned ${upstreamStatus}.`);
-      error.upstreamStatus = upstreamStatus;
-      throw error;
-    }
+    if (!response.ok) throw new Error(`Image host returned ${response.status}.`);
 
     const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     if (!contentType.startsWith("image/")) throw new Error("The selected URL did not return an image.");
@@ -548,23 +543,16 @@ app.get("/api/images/proxy", requireAuth, imageProxyLimiter, asyncRoute(async (r
   // Authenticated legacy galleries may contain proxy URLs signed with a previous
   // SESSION_SECRET. Keep accepting those URLs after authentication; the URL is
   // still strictly validated against private/internal network targets below.
-  if (!encoded || encoded.length > 32768 ||
+  if (!encoded || !/^[A-Za-z0-9_-]{1,16384}$/.test(encoded) ||
       (signature && !/^[a-f0-9]{64}$/i.test(signature))) {
     return res.status(400).json({ error: "Invalid image reference." });
   }
 
   let originalUrl;
   try {
-    // Accept current base64url references and older percent-encoded URL references.
-    // Authentication remains mandatory, and the decoded URL is still checked for
-    // public HTTPS destinations before any outbound request is made.
-    if (/^[A-Za-z0-9_-]+$/.test(encoded)) {
-      originalUrl = Buffer.from(encoded, "base64url").toString("utf8");
-      if (!originalUrl || Buffer.from(originalUrl, "utf8").toString("base64url") !== encoded) {
-        throw new Error("Invalid image encoding.");
-      }
-    } else {
-      originalUrl = decodeURIComponent(encoded);
+    originalUrl = Buffer.from(encoded, "base64url").toString("utf8");
+    if (!originalUrl || Buffer.from(originalUrl, "utf8").toString("base64url") !== encoded) {
+      throw new Error("Invalid image encoding.");
     }
 
     if (IMAGE_PROXY_SECRET && signature) {
@@ -574,8 +562,7 @@ app.get("/api/images/proxy", requireAuth, imageProxyLimiter, asyncRoute(async (r
       const signatureValid = suppliedBuffer.length === expectedBuffer.length &&
         crypto.timingSafeEqual(suppliedBuffer, expectedBuffer);
       if (!signatureValid) {
-        // Legacy URLs are accepted only for an already authenticated session.
-        // The decoded target still passes strict public-HTTPS and SSRF checks.
+        console.info("NEBULA image proxy: accepting an authenticated legacy image URL.");
       }
     }
 
@@ -588,18 +575,8 @@ app.get("/api/images/proxy", requireAuth, imageProxyLimiter, asyncRoute(async (r
     });
     res.send(image.buffer);
   } catch (error) {
-    const upstreamStatus = Number(error?.upstreamStatus || 0);
-    // A stale/deleted provider image is a missing image, not a gateway outage.
-    const status = upstreamStatus === 404 || upstreamStatus === 410 ? 404 :
-      upstreamStatus === 403 ? 424 : 502;
-    console.info("NEBULA image proxy failure:", error.message);
-    res.status(status).json({
-      error: status === 404
-        ? "This image is no longer available."
-        : status === 424
-          ? "This image provider denied the request."
-          : "This image source could not deliver the image."
-    });
+    console.warn("NEBULA image proxy:", error.message);
+    res.status(502).json({ error: "This image source could not deliver the image. Try another result." });
   }
 }));
 
@@ -886,12 +863,12 @@ app.post("/api/chat", requireAuth, chatLimiter, upload.single("image"),
     );
 
     const selected = [];
-    let remainingCharacters = 9000;
-    for (let i = history.rows.length - 1; i >= 0 && selected.length < 8; i -= 1) {
+    let remainingCharacters = 6000;
+    for (let i = history.rows.length - 1; i >= 0 && selected.length < 5; i -= 1) {
       const item = history.rows[i];
       if (!["user", "assistant"].includes(item.role)) continue;
       const content = String(item.content || "").trim();
-      const clipped = content.length > 2400 ? content.slice(-2400) : content;
+      const clipped = content.length > 1800 ? content.slice(-1800) : content;
       if (!clipped || clipped.length > remainingCharacters) continue;
       selected.unshift({ role: item.role === "assistant" ? "model" : "user", parts: [{ text: clipped }] });
       remainingCharacters -= clipped.length;
@@ -924,23 +901,19 @@ app.post("/api/chat", requireAuth, chatLimiter, upload.single("image"),
       systemInstruction: { parts: [{ text: GEMINI_SYSTEM_INSTRUCTION }] },
       contents: selected,
       generationConfig: {
-        maxOutputTokens: 2048,
-        thinkingConfig: { thinkingLevel: "HIGH" }
+        maxOutputTokens: 1024,
+        thinkingConfig: { thinkingLevel: "LOW" }
       }
     });
 
-    // Retry only transient provider/network failures. Do not retry invalid requests,
-    // authentication failures, or quota errors indefinitely.
-    const maxAttempts = 3;
+    // Keep requests responsive. Retry one transient HTTP failure once, but do not
+    // stack multiple long timeout periods when the provider is not responding.
     let response;
     let data = {};
-    let lastNetworkError = null;
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 45000);
+      const timeout = setTimeout(() => controller.abort(), 25000);
       try {
-        response = null;
         response = await fetch(endpoint, {
           method: "POST",
           signal: controller.signal,
@@ -950,51 +923,41 @@ app.post("/api/chat", requireAuth, chatLimiter, upload.single("image"),
           },
           body: requestPayload
         });
-        lastNetworkError = null;
         data = await response.json().catch(() => ({}));
-
-        const transient = response.status === 429 ||
-          response.status === 500 ||
-          response.status === 502 ||
-          response.status === 503 ||
-          response.status === 504;
-
-        if (!transient || attempt === maxAttempts) break;
-
-        const retryAfter = Number(response.headers.get("retry-after"));
-        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
-          ? Math.min(retryAfter * 1000, 3000)
-          : 500 * attempt;
-        console.warn(`Gemini temporary HTTP ${response.status}; retry ${attempt + 1}/${maxAttempts} in ${waitMs}ms.`);
-        await new Promise(resolve => setTimeout(resolve, waitMs));
       } catch (error) {
-        lastNetworkError = error;
-        if (attempt === maxAttempts) break;
-        const waitMs = 500 * attempt;
-        console.warn(`Gemini network attempt ${attempt}/${maxAttempts} failed (${error.name}); retrying in ${waitMs}ms.`);
-        await new Promise(resolve => setTimeout(resolve, waitMs));
+        if (error.name === "AbortError") {
+          console.error(`Gemini request timed out after 25 seconds (attempt ${attempt}/2).`);
+          return res.status(504).json({
+            error: "Gemini did not respond within 25 seconds. Please try again shortly."
+          });
+        }
+        console.error(`Gemini network error (attempt ${attempt}/2):`, error.message);
+        if (attempt === 1) {
+          await new Promise(resolve => setTimeout(resolve, 400));
+          continue;
+        }
+        return res.status(502).json({
+          error: "NEBULA could not reach Gemini. Please try again shortly."
+        });
       } finally {
         clearTimeout(timeout);
       }
-    }
 
-    if (lastNetworkError && !response) {
-      console.error("Gemini network failure after retries:", lastNetworkError.name, lastNetworkError.message);
-      return res.status(lastNetworkError.name === "AbortError" ? 504 : 502).json({
-        error: lastNetworkError.name === "AbortError"
-          ? "Gemini timed out after several attempts. Please try again."
-          : "NEBULA could not reach Gemini after several attempts. Please try again shortly."
-      });
+      const transient = [429, 500, 502, 503, 504].includes(response.status);
+      if (!transient || attempt === 2) break;
+
+      console.warn(`Gemini returned temporary HTTP ${response.status}; retrying once.`);
+      await new Promise(resolve => setTimeout(resolve, 500));
     }
 
     if (!response?.ok) {
       const providerMessage = data?.error?.message || `HTTP ${response?.status || "unknown"}`;
       console.error(`Gemini API error (model=${GEMINI_MODEL}, status=${response?.status || "unknown"}):`, providerMessage);
       if (response?.status === 400) {
-        return res.status(502).json({ error: "Gemini rejected this request. Check the model name and request format." });
+        return res.status(502).json({ error: "Gemini rejected this request. Check the model and request format." });
       }
       if (response?.status === 401 || response?.status === 403) {
-        return res.status(502).json({ error: "Gemini authentication failed. Check the server's API key and API access." });
+        return res.status(502).json({ error: "Gemini authentication failed. Check the server API key and API access." });
       }
       if (response?.status === 429) {
         return res.status(429).json({ error: "Gemini is rate-limiting requests. Please wait briefly and try again." });
@@ -1002,7 +965,7 @@ app.post("/api/chat", requireAuth, chatLimiter, upload.single("image"),
       if (response?.status === 404) {
         return res.status(502).json({ error: `Gemini model '${GEMINI_MODEL}' was not found or is unavailable to this API key.` });
       }
-      return res.status(502).json({ error: "Gemini is temporarily unavailable after multiple attempts. Please try again shortly." });
+      return res.status(502).json({ error: "Gemini is temporarily unavailable. Please try again shortly." });
     }
 
     const reply = getGeminiText(data);

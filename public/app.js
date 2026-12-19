@@ -75,7 +75,7 @@ function renderMessageContent(content = "") {
                    alt="${escapeHTML(match[1] || "Image")}"
                    loading="lazy"
                    referrerpolicy="strict-origin-when-cross-origin"
-                   onerror="const f=this.closest('figure');if(f){f.classList.add('image-error');this.removeAttribute('src');this.alt='Image unavailable';}">
+                   onerror="this.closest('figure').classList.add('image-error')">
             </a>
             ${markdownImage && match[1]
               ? `<figcaption>${escapeHTML(match[1])}</figcaption>` : ""}
@@ -491,7 +491,7 @@ function renderImageGallery(encoded) {
       return `<figure class="nebula-image-card">
         <a href="${escapeHTML(sourceUrl)}" target="_blank" rel="noopener noreferrer" title="Open original source">
           <img src="${escapeHTML(imageUrl)}" alt="${title}" loading="lazy" referrerpolicy="same-origin"
-            onerror="const f=this.closest('figure');if(f){f.classList.add('image-error');this.removeAttribute('src');this.alt='Image unavailable';}">
+            onerror="this.closest('figure').classList.add('image-error')">
         </a>
         <figcaption><strong>${title}</strong><span>${provider}</span>
           <small>${creator} · ${license}</small>
