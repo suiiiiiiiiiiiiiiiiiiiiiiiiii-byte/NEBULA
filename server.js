@@ -920,51 +920,89 @@ app.post("/api/chat", requireAuth, chatLimiter, upload.single("image"),
     }
 
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 90000);
-
-    let response;
-    let data;
-    try {
-      response = await fetch(endpoint, {
-        method: "POST",
-        signal: controller.signal,
-        headers: {
-          "x-goog-api-key": process.env.GEMINI_API_KEY,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: GEMINI_SYSTEM_INSTRUCTION }] },
-          contents: selected,
-          generationConfig: {
-            maxOutputTokens: 2048,
-            thinkingConfig: { thinkingLevel: "HIGH" }
-          }
-        })
-      });
-      data = await response.json().catch(() => ({}));
-    } catch (error) {
-      if (error.name === "AbortError") {
-        return res.status(504).json({ error: "Gemini took too long to respond. Please try again." });
+    const requestPayload = JSON.stringify({
+      systemInstruction: { parts: [{ text: GEMINI_SYSTEM_INSTRUCTION }] },
+      contents: selected,
+      generationConfig: {
+        maxOutputTokens: 2048,
+        thinkingConfig: { thinkingLevel: "HIGH" }
       }
-      throw error;
-    } finally {
-      clearTimeout(timeout);
+    });
+
+    // Retry only transient provider/network failures. Do not retry invalid requests,
+    // authentication failures, or quota errors indefinitely.
+    const maxAttempts = 3;
+    let response;
+    let data = {};
+    let lastNetworkError = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 45000);
+      try {
+        response = null;
+        response = await fetch(endpoint, {
+          method: "POST",
+          signal: controller.signal,
+          headers: {
+            "x-goog-api-key": process.env.GEMINI_API_KEY,
+            "Content-Type": "application/json"
+          },
+          body: requestPayload
+        });
+        lastNetworkError = null;
+        data = await response.json().catch(() => ({}));
+
+        const transient = response.status === 429 ||
+          response.status === 500 ||
+          response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504;
+
+        if (!transient || attempt === maxAttempts) break;
+
+        const retryAfter = Number(response.headers.get("retry-after"));
+        const waitMs = Number.isFinite(retryAfter) && retryAfter > 0
+          ? Math.min(retryAfter * 1000, 3000)
+          : 500 * attempt;
+        console.warn(`Gemini temporary HTTP ${response.status}; retry ${attempt + 1}/${maxAttempts} in ${waitMs}ms.`);
+        await new Promise(resolve => setTimeout(resolve, waitMs));
+      } catch (error) {
+        lastNetworkError = error;
+        if (attempt === maxAttempts) break;
+        const waitMs = 500 * attempt;
+        console.warn(`Gemini network attempt ${attempt}/${maxAttempts} failed (${error.name}); retrying in ${waitMs}ms.`);
+        await new Promise(resolve => setTimeout(resolve, waitMs));
+      } finally {
+        clearTimeout(timeout);
+      }
     }
 
-    if (!response.ok) {
-      const providerMessage = data?.error?.message || `HTTP ${response.status}`;
-      console.error("Gemini API error:", providerMessage);
-      if (response.status === 400) {
-        return res.status(502).json({ error: "Gemini rejected the request. Check the selected model and image format." });
+    if (lastNetworkError && !response) {
+      console.error("Gemini network failure after retries:", lastNetworkError.name, lastNetworkError.message);
+      return res.status(lastNetworkError.name === "AbortError" ? 504 : 502).json({
+        error: lastNetworkError.name === "AbortError"
+          ? "Gemini timed out after several attempts. Please try again."
+          : "NEBULA could not reach Gemini after several attempts. Please try again shortly."
+      });
+    }
+
+    if (!response?.ok) {
+      const providerMessage = data?.error?.message || `HTTP ${response?.status || "unknown"}`;
+      console.error(`Gemini API error (model=${GEMINI_MODEL}, status=${response?.status || "unknown"}):`, providerMessage);
+      if (response?.status === 400) {
+        return res.status(502).json({ error: "Gemini rejected this request. Check the model name and request format." });
       }
-      if (response.status === 401 || response.status === 403) {
-        return res.status(502).json({ error: "Gemini could not authenticate this API request. Check the server's Gemini API key." });
+      if (response?.status === 401 || response?.status === 403) {
+        return res.status(502).json({ error: "Gemini authentication failed. Check the server's API key and API access." });
       }
-      if (response.status === 429) {
-        return res.status(429).json({ error: "Gemini rate limit reached. Please wait a moment and try again." });
+      if (response?.status === 429) {
+        return res.status(429).json({ error: "Gemini is rate-limiting requests. Please wait briefly and try again." });
       }
-      return res.status(502).json({ error: "Gemini could not complete the request. Please try again shortly." });
+      if (response?.status === 404) {
+        return res.status(502).json({ error: `Gemini model '${GEMINI_MODEL}' was not found or is unavailable to this API key.` });
+      }
+      return res.status(502).json({ error: "Gemini is temporarily unavailable after multiple attempts. Please try again shortly." });
     }
 
     const reply = getGeminiText(data);
