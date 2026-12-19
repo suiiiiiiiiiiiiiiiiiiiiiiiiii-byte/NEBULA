@@ -509,7 +509,12 @@ async function fetchImageSafely(initialUrl) {
       currentUrl = new URL(location, currentUrl).toString();
       continue;
     }
-    if (!response.ok) throw new Error(`Image host returned ${response.status}.`);
+    if (!response.ok) {
+      const upstreamStatus = response.status;
+      const error = new Error(`Image host returned ${upstreamStatus}.`);
+      error.upstreamStatus = upstreamStatus;
+      throw error;
+    }
 
     const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     if (!contentType.startsWith("image/")) throw new Error("The selected URL did not return an image.");
@@ -543,16 +548,23 @@ app.get("/api/images/proxy", requireAuth, imageProxyLimiter, asyncRoute(async (r
   // Authenticated legacy galleries may contain proxy URLs signed with a previous
   // SESSION_SECRET. Keep accepting those URLs after authentication; the URL is
   // still strictly validated against private/internal network targets below.
-  if (!encoded || !/^[A-Za-z0-9_-]{1,16384}$/.test(encoded) ||
+  if (!encoded || encoded.length > 32768 ||
       (signature && !/^[a-f0-9]{64}$/i.test(signature))) {
     return res.status(400).json({ error: "Invalid image reference." });
   }
 
   let originalUrl;
   try {
-    originalUrl = Buffer.from(encoded, "base64url").toString("utf8");
-    if (!originalUrl || Buffer.from(originalUrl, "utf8").toString("base64url") !== encoded) {
-      throw new Error("Invalid image encoding.");
+    // Accept current base64url references and older percent-encoded URL references.
+    // Authentication remains mandatory, and the decoded URL is still checked for
+    // public HTTPS destinations before any outbound request is made.
+    if (/^[A-Za-z0-9_-]+$/.test(encoded)) {
+      originalUrl = Buffer.from(encoded, "base64url").toString("utf8");
+      if (!originalUrl || Buffer.from(originalUrl, "utf8").toString("base64url") !== encoded) {
+        throw new Error("Invalid image encoding.");
+      }
+    } else {
+      originalUrl = decodeURIComponent(encoded);
     }
 
     if (IMAGE_PROXY_SECRET && signature) {
@@ -562,7 +574,8 @@ app.get("/api/images/proxy", requireAuth, imageProxyLimiter, asyncRoute(async (r
       const signatureValid = suppliedBuffer.length === expectedBuffer.length &&
         crypto.timingSafeEqual(suppliedBuffer, expectedBuffer);
       if (!signatureValid) {
-        console.info("NEBULA image proxy: accepting an authenticated legacy image URL.");
+        // Legacy URLs are accepted only for an already authenticated session.
+        // The decoded target still passes strict public-HTTPS and SSRF checks.
       }
     }
 
@@ -575,8 +588,18 @@ app.get("/api/images/proxy", requireAuth, imageProxyLimiter, asyncRoute(async (r
     });
     res.send(image.buffer);
   } catch (error) {
-    console.warn("NEBULA image proxy:", error.message);
-    res.status(502).json({ error: "This image source could not deliver the image. Try another result." });
+    const upstreamStatus = Number(error?.upstreamStatus || 0);
+    // A stale/deleted provider image is a missing image, not a gateway outage.
+    const status = upstreamStatus === 404 || upstreamStatus === 410 ? 404 :
+      upstreamStatus === 403 ? 424 : 502;
+    console.info("NEBULA image proxy failure:", error.message);
+    res.status(status).json({
+      error: status === 404
+        ? "This image is no longer available."
+        : status === 424
+          ? "This image provider denied the request."
+          : "This image source could not deliver the image."
+    });
   }
 }));
 
