@@ -1,6 +1,4 @@
-
 require("dotenv").config();
-
 const express = require("express");
 const path = require("path");
 const crypto = require("crypto");
@@ -12,20 +10,15 @@ const helmet = require("helmet");
 const cookieParser = require("cookie-parser");
 const rateLimit = require("express-rate-limit");
 const { pool } = require("./db");
-
 const app = express();
 const PORT = process.env.PORT || 3000;
-
 const SESSION_COOKIE = "nebula_session";
 const SESSION_DAYS = 7;
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
-
 app.disable("x-powered-by");
-
 app.use(helmet({
   contentSecurityPolicy: false
 }));
-
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
@@ -435,7 +428,7 @@ app.post("/api/chats/:chatId/messages", requireAuth,
 // IMAGE SEARCH
 // Provider image files are relayed through this server so the browser does not
 // depend on third-party hotlink/referrer behavior. URLs are HMAC-signed.
-const IMAGE_PROXY_SECRET = process.env.DATABASE_URL || process.env.SESSION_SECRET || process.env.GROQ_API_KEY;
+const IMAGE_PROXY_SECRET = process.env.SESSION_SECRET || process.env.DATABASE_URL || process.env.GEMINI_API_KEY;
 const imageProxyLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 90,
@@ -790,30 +783,55 @@ app.get("/api/images/search", requireAuth, imageLimiter, asyncRoute(async (req, 
   });
 }));
 
-// GROQ AI
+// GOOGLE GEMINI AI
+// Uses the Gemini Developer API directly; the key remains on the server.
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-helium";
+const GEMINI_SYSTEM_INSTRUCTION = [
+  "You are NEBULA, a helpful, accurate, thoughtful AI assistant.",
+  "Answer clearly and directly. Explain uncertainty instead of inventing facts.",
+  "Never invent URLs, citations, sources, or links.",
+  "When an image is attached, analyze only what is visible and state uncertainty when needed.",
+  "Real-photo image searches are handled separately by NEBULA's image search system."
+].join(" ");
 
-app.post("/api/chat", requireAuth, chatLimiter,
+function getGeminiText(data) {
+  return (data?.candidates?.[0]?.content?.parts || [])
+    .map(part => typeof part.text === "string" ? part.text : "")
+    .filter(Boolean)
+    .join("\n")
+    .trim();
+}
+
+app.post("/api/chat", requireAuth, chatLimiter, upload.single("image"),
   asyncRoute(async (req, res) => {
-    const { chatId, message } = req.body;
+    const chatId = req.body?.chatId;
+    const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+    const image = req.file || null;
 
-    if (!chatId || typeof message !== "string" || !message.trim()) {
-      return res.status(400).json({ error: "Chat and message are required." });
+    if (!chatId || (!message && !image)) {
+      return res.status(400).json({ error: "Enter a message or attach an image." });
     }
-
     if (message.length > 12000) {
       return res.status(400).json({ error: "Message is too long." });
     }
-
     if (!await verifyChat(chatId, req.user.id)) {
       return res.status(404).json({ error: "Chat not found." });
     }
-
-    if (!process.env.GROQ_API_KEY) {
-      return res.status(503).json({ error: "AI service is not configured." });
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({ error: "Gemini is not configured. Add GEMINI_API_KEY to your server environment." });
     }
 
-    // Keep the prompt comfortably below Groq's per-minute token budget.
-    // The latest user message is already saved by the frontend before this route runs.
+    if (image) {
+      const allowedImageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+      if (!allowedImageTypes.has(image.mimetype)) {
+        return res.status(415).json({ error: "Use a JPG, PNG, WEBP, or GIF image." });
+      }
+      if (image.size > 10 * 1024 * 1024) {
+        return res.status(413).json({ error: "Image is too large. Maximum size is 10 MB." });
+      }
+    }
+
+    // The frontend saves the latest user message before calling this route.
     const history = await pool.query(
       `SELECT role, content
        FROM messages
@@ -823,61 +841,96 @@ app.post("/api/chat", requireAuth, chatLimiter,
       [chatId]
     );
 
-    // Include at most the six most recent messages and 7,000 characters total.
-    // Clip unusually long messages from the beginning so the newest context survives.
-    const messages = [];
-    let remainingCharacters = 7000;
-    for (let i = history.rows.length - 1; i >= 0 && messages.length < 6; i -= 1) {
+    const selected = [];
+    let remainingCharacters = 9000;
+    for (let i = history.rows.length - 1; i >= 0 && selected.length < 8; i -= 1) {
       const item = history.rows[i];
       if (!["user", "assistant"].includes(item.role)) continue;
       const content = String(item.content || "").trim();
-      const clipped = content.length > 1800 ? content.slice(-1800) : content;
+      const clipped = content.length > 2400 ? content.slice(-2400) : content;
       if (!clipped || clipped.length > remainingCharacters) continue;
-      messages.unshift({ role: item.role, content: clipped });
+      selected.unshift({ role: item.role === "assistant" ? "model" : "user", parts: [{ text: clipped }] });
       remainingCharacters -= clipped.length;
     }
 
-    if (!messages.length || messages[messages.length - 1].content !== message) {
-      messages.push({ role: "user", content: String(message).slice(-6000) });
+    if (!selected.length || selected[selected.length - 1].role !== "user") {
+      selected.push({ role: "user", parts: [{ text: message || "Please analyze the attached image." }] });
+    } else if (message) {
+      const latestSavedText = selected[selected.length - 1].parts[0].text;
+      const alreadySavedWithAttachment = latestSavedText.startsWith(`${message}\n\n[Image attached:`);
+      if (latestSavedText !== message && !alreadySavedWithAttachment) {
+        selected.push({ role: "user", parts: [{ text: message }] });
+      }
     }
 
-    const response = await fetch(
-      "https://api.groq.com/openai/v1/chat/completions",
-      {
+    if (image) {
+      const lastUserTurn = [...selected].reverse().find(item => item.role === "user");
+      if (lastUserTurn) {
+        lastUserTurn.parts.push({
+          inlineData: {
+            mimeType: image.mimetype,
+            data: image.buffer.toString("base64")
+          }
+        });
+      }
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 90000);
+
+    let response;
+    let data;
+    try {
+      response = await fetch(endpoint, {
         method: "POST",
+        signal: controller.signal,
         headers: {
-          "Authorization": `Bearer ${process.env.GROQ_API_KEY}`,
+          "x-goog-api-key": process.env.GEMINI_API_KEY,
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
-          messages: [
-            {
-              role: "system",
-              content: "You are NEBULA, a helpful AI assistant. Give clear, accurate, useful responses. Never invent URLs, citations, sources, or links. Only include a URL when you are confident it is a real, relevant destination; otherwise explain what source the user should look for without fabricating a link. Image searches are handled separately by NEBULA image search."
-            },
-            ...messages
-          ],
-          temperature: 0.7,
-          max_tokens: 1024
+          systemInstruction: { parts: [{ text: GEMINI_SYSTEM_INSTRUCTION }] },
+          contents: selected,
+          generationConfig: {
+            maxOutputTokens: 2048,
+            thinkingConfig: { thinkingLevel: "HIGH" }
+          }
         })
+      });
+      data = await response.json().catch(() => ({}));
+    } catch (error) {
+      if (error.name === "AbortError") {
+        return res.status(504).json({ error: "Gemini took too long to respond. Please try again." });
       }
-    );
-
-    const data = await response.json().catch(() => ({}));
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
 
     if (!response.ok) {
-      console.error("Groq API error:", data.error?.message || response.status);
-      return res.status(502).json({ error: "The AI service could not complete your request." });
+      const providerMessage = data?.error?.message || `HTTP ${response.status}`;
+      console.error("Gemini API error:", providerMessage);
+      if (response.status === 400) {
+        return res.status(502).json({ error: "Gemini rejected the request. Check the selected model and image format." });
+      }
+      if (response.status === 401 || response.status === 403) {
+        return res.status(502).json({ error: "Gemini could not authenticate this API request. Check the server's Gemini API key." });
+      }
+      if (response.status === 429) {
+        return res.status(429).json({ error: "Gemini rate limit reached. Please wait a moment and try again." });
+      }
+      return res.status(502).json({ error: "Gemini could not complete the request. Please try again shortly." });
     }
 
-    const reply = data.choices?.[0]?.message?.content;
-
+    const reply = getGeminiText(data);
     if (!reply) {
-      return res.status(502).json({ error: "The AI service returned an empty response." });
+      const finishReason = data?.candidates?.[0]?.finishReason;
+      console.warn("Gemini returned no text. Finish reason:", finishReason || "unknown");
+      return res.status(502).json({ error: "Gemini returned an empty response. Please try again." });
     }
 
-    res.json({ reply });
+    res.json({ reply, model: data.modelVersion || GEMINI_MODEL });
   })
 );
 

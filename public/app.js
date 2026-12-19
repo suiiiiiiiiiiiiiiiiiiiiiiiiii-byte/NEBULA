@@ -1,4 +1,3 @@
-
 const $ = id => document.getElementById(id);
 
 const state = {
@@ -24,6 +23,12 @@ function escapeHTML(value = "") {
 function safeUrl(value) {
   try {
     const url = new URL(value, location.origin);
+    if (["localhost", "127.0.0.1", "0.0.0.0"].includes(url.hostname)) {
+      if (url.pathname === "/api/images/proxy") {
+        return `${location.origin}${url.pathname}${url.search}`;
+      }
+      return null;
+    }
     return ["http:", "https:"].includes(url.protocol) ? url.href : null;
   } catch {
     return null;
@@ -536,18 +541,34 @@ async function sendChatMessage(event) {
   if (state.sending) return;
 
   const input = $("messageInput");
-  const message = input.value.trim();
-  if (!message || !state.chatId) return;
+  const imageInput = $("imageInput");
+  const selectedImage = imageInput?.files?.[0] || null;
+  const typedMessage = input.value.trim();
+  const message = typedMessage || (selectedImage ? "Please analyze this image." : "");
+  if ((!message && !selectedImage) || !state.chatId) return;
+
+  if (selectedImage && !["image/jpeg", "image/png", "image/webp", "image/gif"].includes(selectedImage.type)) {
+    alert("Choose a JPG, PNG, WEBP, or GIF image.");
+    return;
+  }
+  if (selectedImage && selectedImage.size > 10 * 1024 * 1024) {
+    alert("Image is too large. Maximum size is 10 MB.");
+    return;
+  }
 
   state.sending = true;
   input.value = "";
-
+  if (imageInput) imageInput.value = "";
   const sendButton = $("sendBtn");
   sendButton.disabled = true;
 
+  const savedUserMessage = selectedImage
+    ? `${message}\n\n[Image attached: ${selectedImage.name}]`
+    : message;
+
   try {
-    await saveMessage("user", message);
-    state.messages.push({ role: "user", content: message });
+    await saveMessage("user", savedUserMessage);
+    state.messages.push({ role: "user", content: savedUserMessage });
     renderChatMessages();
 
     const typing = document.createElement("div");
@@ -556,22 +577,29 @@ async function sendChatMessage(event) {
     $("messages").appendChild(typing);
 
     let finalReply;
-    if (isImageSearchRequest(message)) {
-      // Image requests go directly to image providers. Groq must not answer with instructions instead.
+    if (!selectedImage && isImageSearchRequest(message)) {
       const query = imageSearchQuery(message);
       const imageData = await api(`/api/images/search?q=${encodeURIComponent(query)}`);
       finalReply = imageResultsAsMarkdown(imageData.images || [], imageData.query || query);
     } else {
+      let requestBody;
+      if (selectedImage) {
+        requestBody = new FormData();
+        requestBody.append("chatId", state.chatId);
+        requestBody.append("message", message);
+        requestBody.append("image", selectedImage);
+      } else {
+        requestBody = JSON.stringify({ chatId: state.chatId, message });
+      }
       const data = await api("/api/chat", {
         method: "POST",
-        body: JSON.stringify({ chatId: state.chatId, message })
+        body: requestBody
       });
       if (!data.reply) throw new Error("The AI returned an empty response.");
       finalReply = data.reply;
     }
 
     typing.remove();
-
     await saveMessage("assistant", finalReply);
     state.messages.push({ role: "assistant", content: finalReply });
     renderChatMessages();
@@ -631,10 +659,15 @@ async function renderChats() {
           <div id="messages" class="chat-messages"></div>
           <form id="chatForm" class="chat-composer">
             <textarea id="messageInput"
-              placeholder="Transmit a command to NEBULA..." required></textarea>
-            <button id="sendBtn" type="submit">TRANSMIT ↗</button>
+              placeholder="Transmit a command to NEBULA..." style="flex:1;min-width:0"></textarea>
+            <div class="composer-tools" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <label class="action-btn" for="imageInput">ATTACH IMAGE</label>
+              <input id="imageInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+              <span id="imageFileName" class="composer-caption">JPG · PNG · WEBP · GIF · MAX 10 MB</span>
+              <button id="sendBtn" type="submit">TRANSMIT ↗</button>
+            </div>
           </form>
-          <div class="composer-caption">NEBULA CORE // AI RESPONSE SYSTEM</div>
+          <div class="composer-caption">NEBULA CORE // GEMINI AI RESPONSE SYSTEM</div>
         ` : `
           <div class="chat-welcome">
             <div class="chat-core">N</div>
@@ -668,6 +701,11 @@ async function renderChats() {
   if (state.chatId) {
     renderChatMessages();
     $("chatForm").addEventListener("submit", sendChatMessage);
+    $("imageInput").addEventListener("change", event => {
+      const file = event.target.files?.[0];
+      const label = $("imageFileName");
+      if (label) label.textContent = file ? `ATTACHED: ${file.name}` : "JPG · PNG · WEBP · GIF · MAX 10 MB";
+    });
   }
 }
 
