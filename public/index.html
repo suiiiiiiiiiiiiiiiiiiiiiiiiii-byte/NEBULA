@@ -3,45 +3,78 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nebula AI</title>
+  <title>NEBULA // TERMINAL 3000</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <div class="scanlines" aria-hidden="true"></div>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="auth-overlay hidden">
+    <div class="auth-card">
+      <div class="brand" style="justify-content:center;margin-bottom:8px;">
+        <span class="dot"></span>
+        <h1>NEBULA // 3000</h1>
+      </div>
+      <p id="authSubtitle" class="muted" style="text-align:center;">
+        [AUTHENTICATION REQUIRED] Sync encrypted chats, library &amp; notes.
+      </p>
+
+      <div class="auth-tabs">
+        <button id="tabLogin" class="auth-tab active" type="button">LOG IN</button>
+        <button id="tabRegister" class="auth-tab" type="button">SIGN UP</button>
+      </div>
+
+      <form id="authForm" class="auth-form">
+        <input id="authUsername" type="text" placeholder="HANDLE (e.g. cyber_09)" autocomplete="username" required />
+        <input id="authPassword" type="password" placeholder="PASSKEY (min 6 chars)" autocomplete="current-password" required />
+        <div id="authError" class="auth-error"></div>
+        <button id="authSubmitBtn" class="primary-btn" type="submit" style="width:100%;padding:11px;">INITIATE SESSION</button>
+      </form>
+    </div>
+  </div>
+
   <div class="shell">
     <!-- Sidebar -->
     <aside class="sidebar">
       <div class="brand">
         <span class="dot"></span>
-        <h1>Nebula AI</h1>
+        <h1>NEBULA_AI</h1>
       </div>
 
-      <button id="newChatBtn" class="new-chat-btn">+ New Chat</button>
+      <button id="newChatBtn" class="new-chat-btn">+ NEW SESSION</button>
 
       <nav class="side-nav">
-        <button class="nav-item active" data-view="chatView">Chat</button>
-        <button class="nav-item" data-view="imagesView">Image Search</button>
-        <button class="nav-item" data-view="libraryView">Library</button>
-        <button class="nav-item" data-view="notebookView">Notebook</button>
-        <button class="nav-item" data-view="pluginsView">Plugins</button>
+        <button class="nav-item active" data-view="chatView">&gt; COMMS // CHAT</button>
+        <button class="nav-item" data-view="imagesView">&gt; OPTICS // IMAGES</button>
+        <button class="nav-item" data-view="libraryView">&gt; VAULT // LIBRARY</button>
+        <button class="nav-item" data-view="notebookView">&gt; LOGS // NOTEBOOK</button>
+        <button class="nav-item" data-view="pluginsView">&gt; MODS // PLUGINS</button>
       </nav>
 
       <div class="sidebar-section">
-        <div class="section-label">Saved Chats</div>
+        <div class="section-label">ARCHIVED SESSIONS</div>
         <div id="chatList" class="chat-list"></div>
       </div>
 
-      <div class="db-badge" id="dbStatus">Checking DB...</div>
+      <div class="account-bar">
+        <div>
+          <div id="accountUser" style="font-size:0.84rem;font-weight:700;color:var(--accent);">UNVERIFIED</div>
+          <div id="dbStatus" style="font-size:0.7rem;color:var(--muted);">PINGING NODE...</div>
+        </div>
+        <button id="logoutBtn" class="mini-btn">EJECT</button>
+      </div>
     </aside>
 
     <!-- Main Workspace -->
     <div class="workspace">
       <header class="topbar">
-        <div id="viewTitle" class="view-title">Chat</div>
+        <div id="viewTitle" class="view-title">&gt; COMMS // CHAT</div>
         <div class="controls">
           <select id="modelSelect" aria-label="Select AI Model">
-            <option value="gemini-helium">Gemini Helium (Fast & Smart)</option>
-            <option value="gemini-4-carbon">Gemini 4 Carbon (Deep Reasoning)</option>
+            <option value="gemini-helium">Gemini Helium (Fast &amp; Smart)</option>
             <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Ultra Fast)</option>
+            <option value="gemini-4-carbon">Gemini 4 Carbon (Deep Reasoning)</option>
           </select>
         </div>
       </header>
@@ -50,7 +83,7 @@
       <main id="chatView" class="view active">
         <div id="messages" class="messages">
           <div class="msg assistant">
-            <div class="bubble">Hey! I'm **Nebula**, powered by **Gemini Helium**. Ask me anything, save replies to your **Library**, take notes in your **Notebook**, or toggle **Plugins** on the left.</div>
+            <div class="bubble">SYSTEM ONLINE // <strong>Nebula</strong> initialized on <strong>Gemini Helium</strong>. All transmissions active. Access <strong>Vault</strong>, <strong>Logs</strong>, or toggle <strong>Mods</strong> from the left rail.</div>
           </div>
         </div>
 
@@ -60,11 +93,11 @@
           <input
             id="chatInput"
             type="text"
-            placeholder="Message Nebula..."
+            placeholder="TRANSMIT COMMAND TO NEBULA..."
             autocomplete="off"
             required
           />
-          <button id="sendBtn" type="submit">Send</button>
+          <button id="sendBtn" type="submit">SEND</button>
         </form>
       </main>
 
@@ -74,11 +107,11 @@
           <input
             id="imageInput"
             type="text"
-            placeholder="Search images (e.g. cyberpunk city, nebula galaxy)..."
+            placeholder="SCAN OPTICS (e.g. neon megacity, cyber core)..."
             autocomplete="off"
             required
           />
-          <button id="imageSearchBtn" type="submit">Search</button>
+          <button id="imageSearchBtn" type="submit">SCAN</button>
         </form>
         <div id="imageStatus" class="status-text"></div>
         <div id="imageGrid" class="image-grid"></div>
@@ -87,7 +120,7 @@
       <!-- Library View -->
       <main id="libraryView" class="view">
         <div class="panel-pad">
-          <p class="muted">Saved AI replies and images stored in your Neon database.</p>
+          <p class="muted">ENCRYPTED VAULT // Saved transmissions &amp; visual captures.</p>
           <div id="libraryGrid" class="card-grid"></div>
         </div>
       </main>
@@ -96,17 +129,17 @@
       <main id="notebookView" class="view">
         <div class="notebook-layout">
           <div class="notes-sidebar">
-            <button id="newNoteBtn" class="new-chat-btn">+ New Note</button>
+            <button id="newNoteBtn" class="new-chat-btn">+ NEW LOG</button>
             <div id="notesList" class="chat-list"></div>
           </div>
           <div class="note-editor">
-            <input id="noteTitle" type="text" placeholder="Note title..." />
-            <textarea id="noteContent" placeholder="Write your notes, ideas, or prompts here..."></textarea>
+            <input id="noteTitle" type="text" placeholder="LOG_TITLE..." />
+            <textarea id="noteContent" placeholder="ENTER DATA, DRAFTS, OR COORDINATES..."></textarea>
             <div class="note-actions">
-              <span id="noteStatus" class="muted"></span>
-              <div>
-                <button id="deleteNoteBtn" class="ghost-btn danger">Delete</button>
-                <button id="saveNoteBtn" class="primary-btn">Save Note</button>
+              <span id="noteStatus" class="muted" style="margin:0;"></span>
+              <div style="display:flex;gap:8px;">
+                <button id="deleteNoteBtn" class="ghost-btn danger">PURGE</button>
+                <button id="saveNoteBtn" class="primary-btn">COMMIT LOG</button>
               </div>
             </div>
           </div>
@@ -116,7 +149,7 @@
       <!-- Plugins View -->
       <main id="pluginsView" class="view">
         <div class="panel-pad">
-          <p class="muted">Toggle built-in plugins to customize how Nebula responds.</p>
+          <p class="muted">SYSTEM MODS // Toggle active response protocols.</p>
           <div class="card-grid" id="pluginsGrid"></div>
         </div>
       </main>

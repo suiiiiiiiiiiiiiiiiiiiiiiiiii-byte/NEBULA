@@ -4,6 +4,17 @@ const viewTitle = document.getElementById('viewTitle');
 const modelSelect = document.getElementById('modelSelect');
 const dbStatus = document.getElementById('dbStatus');
 
+const authModal = document.getElementById('authModal');
+const tabLogin = document.getElementById('tabLogin');
+const tabRegister = document.getElementById('tabRegister');
+const authForm = document.getElementById('authForm');
+const authUsername = document.getElementById('authUsername');
+const authPassword = document.getElementById('authPassword');
+const authError = document.getElementById('authError');
+const authSubmitBtn = document.getElementById('authSubmitBtn');
+const accountUser = document.getElementById('accountUser');
+const logoutBtn = document.getElementById('logoutBtn');
+
 const newChatBtn = document.getElementById('newChatBtn');
 const chatListEl = document.getElementById('chatList');
 const messagesEl = document.getElementById('messages');
@@ -34,11 +45,12 @@ let currentChatId = null;
 let currentNoteId = null;
 let chatHistory = [];
 let isSending = false;
+let authMode = 'login';
 
 const PLUGIN_DEFS = [
-  { id: 'concise', name: 'Concise Mode', desc: 'Forces short, direct answers with zero fluff.' },
-  { id: 'coder', name: 'Senior Coder', desc: 'Optimizes answers for clean code & technical depth.' },
-  { id: 'tutor', name: 'Step-by-Step Tutor', desc: 'Breaks down explanations with examples like a teacher.' }
+  { id: 'concise', name: 'CONCISE_MODE', desc: 'Forces ultra-short, direct terminal responses.' },
+  { id: 'coder', name: 'SENIOR_CODER', desc: 'Optimizes output for clean code & technical depth.' },
+  { id: 'tutor', name: 'STEP_TUTOR', desc: 'Breaks down concepts step-by-step with examples.' }
 ];
 
 let plugins = JSON.parse(localStorage.getItem('nebula_plugins') || '{}');
@@ -52,16 +64,61 @@ function escapeHtml(str) {
 
 function renderMarkdown(text) {
   let html = escapeHtml(text);
-  // Code blocks
   html = html.replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>');
-  // Inline code
   html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-  // Bold
   html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  // Newlines
   html = html.replace(/\n/g, '<br>');
   return html;
 }
+
+// Auth Modal Logic
+tabLogin.addEventListener('click', () => {
+  authMode = 'login';
+  tabLogin.classList.add('active');
+  tabRegister.classList.remove('active');
+  authSubmitBtn.textContent = 'INITIATE SESSION';
+  authError.textContent = '';
+});
+
+tabRegister.addEventListener('click', () => {
+  authMode = 'register';
+  tabRegister.classList.add('active');
+  tabLogin.classList.remove('active');
+  authSubmitBtn.textContent = 'CREATE IDENTITY';
+  authError.textContent = '';
+});
+
+authForm.addEventListener('submit', async e => {
+  e.preventDefault();
+  authError.textContent = '';
+  const endpoint = authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: authUsername.value.trim(),
+        password: authPassword.value
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Authentication failed.');
+    accountUser.textContent = data.user.username.toUpperCase();
+    authModal.classList.add('hidden');
+    authForm.reset();
+    loadChats();
+  } catch (err) {
+    authError.textContent = err.message;
+  }
+});
+
+logoutBtn.addEventListener('click', async () => {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  accountUser.textContent = 'UNVERIFIED';
+  chatListEl.innerHTML = '';
+  startNewChat();
+  authModal.classList.remove('hidden');
+});
 
 // Navigation
 navItems.forEach(btn => {
@@ -86,17 +143,17 @@ function renderPlugins() {
     if (enabled) {
       const pill = document.createElement('span');
       pill.className = 'plugin-pill';
-      pill.textContent = `${p.name} ON`;
+      pill.textContent = `${p.name}: ON`;
       activePluginsBar.appendChild(pill);
     }
 
     const card = document.createElement('div');
     card.className = 'card';
     card.innerHTML = `
-      <strong>${p.name}</strong>
+      <strong style="color:var(--accent);">${p.name}</strong>
       <p class="muted" style="margin:0">${p.desc}</p>
       <button class="${enabled ? 'primary-btn' : 'ghost-btn'}">
-        ${enabled ? 'Enabled' : 'Enable'}
+        ${enabled ? 'ACTIVE' : 'ENGAGE'}
       </button>
     `;
     card.querySelector('button').addEventListener('click', () => {
@@ -108,16 +165,14 @@ function renderPlugins() {
   });
 }
 
-// Health + Models + Chats
+// Init
 async function init() {
   renderPlugins();
   try {
     const h = await fetch('/api/health').then(r => r.json());
-    dbStatus.textContent = h.neonConfigured
-      ? 'Neon DB: Connected'
-      : 'Neon DB: Not connected';
+    dbStatus.textContent = h.neonConfigured ? 'NEON NODE: ONLINE' : 'NEON NODE: OFFLINE';
   } catch {
-    dbStatus.textContent = 'Server waking up...';
+    dbStatus.textContent = 'NODE WAKING UP...';
   }
 
   try {
@@ -133,12 +188,29 @@ async function init() {
     }
   } catch {}
 
-  loadChats();
+  try {
+    const me = await fetch('/api/auth/me').then(r => r.json());
+    if (me.user) {
+      accountUser.textContent = me.user.username.toUpperCase();
+      authModal.classList.add('hidden');
+      loadChats();
+    } else {
+      authModal.classList.remove('hidden');
+    }
+  } catch {
+    authModal.classList.remove('hidden');
+  }
 }
 
 async function loadChats() {
   try {
-    const data = await fetch('/api/chats').then(r => r.json());
+    const res = await fetch('/api/chats');
+    if (res.status === 401) {
+      authModal.classList.remove('hidden');
+      return;
+    }
+    if (!res.ok) return;
+    const data = await res.json();
     chatListEl.innerHTML = '';
     (data.chats || []).forEach(c => {
       const row = document.createElement('div');
@@ -168,7 +240,7 @@ function startNewChat() {
   currentChatId = null;
   chatHistory = [];
   messagesEl.innerHTML = '';
-  addMessage('assistant', 'New chat started. What are we working on?');
+  addMessage('assistant', 'NEW SESSION READY // Awaiting transmission.');
   loadChats();
 }
 
@@ -197,22 +269,22 @@ function addMessage(role, text, options = {}) {
   }
   wrap.appendChild(bubble);
 
-  if (role === 'assistant' && !options.isError && text !== 'Thinking...') {
+  if (role === 'assistant' && !options.isError && text !== 'PROCESSING...') {
     const actions = document.createElement('div');
     actions.className = 'msg-actions';
 
     const copyBtn = document.createElement('button');
     copyBtn.className = 'mini-btn';
-    copyBtn.textContent = 'Copy';
+    copyBtn.textContent = 'COPY';
     copyBtn.addEventListener('click', () => {
       navigator.clipboard.writeText(text);
-      copyBtn.textContent = 'Copied!';
-      setTimeout(() => (copyBtn.textContent = 'Copy'), 1200);
+      copyBtn.textContent = 'COPIED';
+      setTimeout(() => (copyBtn.textContent = 'COPY'), 1200);
     });
 
     const saveBtn = document.createElement('button');
     saveBtn.className = 'mini-btn';
-    saveBtn.textContent = 'Save to Library';
+    saveBtn.textContent = 'SAVE TO VAULT';
     saveBtn.addEventListener('click', async () => {
       const r = await fetch('/api/library', {
         method: 'POST',
@@ -223,7 +295,7 @@ function addMessage(role, text, options = {}) {
           content: text
         })
       });
-      saveBtn.textContent = r.ok ? 'Saved!' : 'DB Error';
+      saveBtn.textContent = r.ok ? 'SAVED' : 'ERR';
     });
 
     actions.appendChild(copyBtn);
@@ -236,7 +308,7 @@ function addMessage(role, text, options = {}) {
     retryBtn.className = 'mini-btn';
     retryBtn.style.marginTop = '6px';
     retryBtn.style.alignSelf = 'flex-start';
-    retryBtn.textContent = 'Retry';
+    retryBtn.textContent = 'RETRY';
     retryBtn.addEventListener('click', () => {
       wrap.remove();
       options.onRetry();
@@ -254,9 +326,9 @@ async function sendMessage(text) {
   isSending = true;
   sendBtn.disabled = true;
 
-  const loadingEl = addMessage('assistant', 'Thinking...');
+  const loadingEl = addMessage('assistant', 'PROCESSING...');
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 32000);
+  const timeoutId = setTimeout(() => controller.abort(), 35000);
 
   try {
     const res = await fetch('/api/chat', {
@@ -272,17 +344,21 @@ async function sendMessage(text) {
       signal: controller.signal
     });
 
+    if (res.status === 401) {
+      loadingEl.remove();
+      authModal.classList.remove('hidden');
+      return;
+    }
+
     const raw = await res.text();
     let data;
     try {
       data = JSON.parse(raw);
     } catch {
-      throw new Error('Server is waking up or returned an invalid response. Please retry.');
+      throw new Error('Node waking up or returned invalid payload. Retry.');
     }
 
-    if (!res.ok) {
-      throw new Error(data.error || `Request failed (${res.status})`);
-    }
+    if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
 
     loadingEl.remove();
     currentChatId = data.chatId || currentChatId;
@@ -294,8 +370,8 @@ async function sendMessage(text) {
     loadingEl.remove();
     const errMsg =
       err.name === 'AbortError'
-        ? 'Request timed out. Please retry.'
-        : err.message || 'Something went wrong.';
+        ? 'TRANSMISSION TIMEOUT // Please retry.'
+        : err.message || 'SYSTEM ERROR.';
     addMessage('assistant', errMsg, {
       isError: true,
       onRetry: () => sendMessage(text)
@@ -325,21 +401,21 @@ imageForm.addEventListener('submit', async e => {
   if (!query) return;
 
   imageSearchBtn.disabled = true;
-  imageStatus.textContent = `Searching images for "${query}"...`;
+  imageStatus.textContent = `SCANNING OPTICS FOR "${query.toUpperCase()}"...`;
   imageGrid.innerHTML = '';
 
   try {
     const res = await fetch(`/api/images?q=${encodeURIComponent(query)}`);
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Image search failed.');
+    if (!res.ok) throw new Error(data.error || 'Optics scan failed.');
 
     const images = data.images || [];
     if (images.length === 0) {
-      imageStatus.textContent = `No images found for "${query}".`;
+      imageStatus.textContent = `NO VISUAL MATCHES FOR "${query.toUpperCase()}".`;
       return;
     }
 
-    imageStatus.textContent = `Showing ${images.length} results via ${data.provider}`;
+    imageStatus.textContent = `${images.length} MATCHES ACQUIRED VIA ${data.provider.toUpperCase()}`;
     images.forEach(img => {
       const card = document.createElement('div');
       card.className = 'image-card';
@@ -360,7 +436,7 @@ imageForm.addEventListener('submit', async e => {
 
       const saveBtn = document.createElement('button');
       saveBtn.className = 'mini-btn';
-      saveBtn.textContent = 'Save';
+      saveBtn.textContent = 'SAVE';
       saveBtn.addEventListener('click', async () => {
         const r = await fetch('/api/library', {
           method: 'POST',
@@ -372,7 +448,7 @@ imageForm.addEventListener('submit', async e => {
             url: img.url
           })
         });
-        saveBtn.textContent = r.ok ? 'Saved!' : 'Error';
+        saveBtn.textContent = r.ok ? 'SAVED' : 'ERR';
       });
 
       meta.appendChild(link);
@@ -382,7 +458,7 @@ imageForm.addEventListener('submit', async e => {
       imageGrid.appendChild(card);
     });
   } catch (err) {
-    imageStatus.textContent = `Error: ${err.message}`;
+    imageStatus.textContent = `ERROR: ${err.message}`;
   } finally {
     imageSearchBtn.disabled = false;
   }
@@ -390,13 +466,18 @@ imageForm.addEventListener('submit', async e => {
 
 // Library
 async function loadLibrary() {
-  libraryGrid.innerHTML = '<p class="muted">Loading library...</p>';
+  libraryGrid.innerHTML = '<p class="muted">DECRYPTING VAULT...</p>';
   try {
-    const data = await fetch('/api/library').then(r => r.json());
+    const res = await fetch('/api/library');
+    if (res.status === 401) {
+      authModal.classList.remove('hidden');
+      return;
+    }
+    const data = await res.json();
     libraryGrid.innerHTML = '';
     const items = data.items || [];
     if (items.length === 0) {
-      libraryGrid.innerHTML = '<p class="muted">Your library is empty. Save a chat reply or image!</p>';
+      libraryGrid.innerHTML = '<p class="muted">VAULT EMPTY // Save a reply or image capture.</p>';
       return;
     }
     items.forEach(item => {
@@ -408,23 +489,24 @@ async function loadLibrary() {
         im.style.width = '100%';
         im.style.height = '130px';
         im.style.objectFit = 'cover';
-        im.style.borderRadius = '7px';
+        im.style.border = '1px solid var(--border)';
         card.appendChild(im);
       }
       const title = document.createElement('strong');
+      title.style.color = 'var(--accent)';
       title.textContent = item.title;
       card.appendChild(title);
       if (item.type !== 'image') {
         const body = document.createElement('div');
-        body.style.fontSize = '0.84rem';
-        body.style.color = '#b8c0e0';
+        body.style.fontSize = '0.8rem';
+        body.style.color = 'var(--text)';
         body.innerHTML = renderMarkdown(item.content.slice(0, 220) + (item.content.length > 220 ? '...' : ''));
         card.appendChild(body);
       }
       const del = document.createElement('button');
       del.className = 'mini-btn';
       del.style.alignSelf = 'flex-start';
-      del.textContent = 'Remove';
+      del.textContent = 'PURGE';
       del.addEventListener('click', async () => {
         await fetch(`/api/library/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
         loadLibrary();
@@ -433,14 +515,19 @@ async function loadLibrary() {
       libraryGrid.appendChild(card);
     });
   } catch {
-    libraryGrid.innerHTML = '<p class="muted">Failed to load library.</p>';
+    libraryGrid.innerHTML = '<p class="muted">FAILED TO ACCESS VAULT.</p>';
   }
 }
 
 // Notebook
 async function loadNotes() {
   try {
-    const data = await fetch('/api/notes').then(r => r.json());
+    const res = await fetch('/api/notes');
+    if (res.status === 401) {
+      authModal.classList.remove('hidden');
+      return;
+    }
+    const data = await res.json();
     notesListEl.innerHTML = '';
     (data.notes || []).forEach(n => {
       const row = document.createElement('div');
@@ -464,13 +551,13 @@ newNoteBtn.addEventListener('click', () => {
   currentNoteId = null;
   noteTitleEl.value = '';
   noteContentEl.value = '';
-  noteStatus.textContent = 'New unsaved note';
+  noteStatus.textContent = 'NEW UNSAVED LOG';
 });
 
 saveNoteBtn.addEventListener('click', async () => {
-  const title = noteTitleEl.value.trim() || 'Untitled Note';
+  const title = noteTitleEl.value.trim() || 'UNTITLED_LOG';
   const content = noteContentEl.value;
-  noteStatus.textContent = 'Saving...';
+  noteStatus.textContent = 'COMMITTING...';
   try {
     const res = await fetch('/api/notes', {
       method: 'POST',
@@ -480,7 +567,7 @@ saveNoteBtn.addEventListener('click', async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Save failed');
     currentNoteId = data.note.id;
-    noteStatus.textContent = 'Saved to Neon!';
+    noteStatus.textContent = 'COMMITTED TO NEON';
     loadNotes();
   } catch (err) {
     noteStatus.textContent = err.message;
@@ -493,7 +580,7 @@ deleteNoteBtn.addEventListener('click', async () => {
   currentNoteId = null;
   noteTitleEl.value = '';
   noteContentEl.value = '';
-  noteStatus.textContent = 'Note deleted.';
+  noteStatus.textContent = 'LOG PURGED';
   loadNotes();
 });
 
