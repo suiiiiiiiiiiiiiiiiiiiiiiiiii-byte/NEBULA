@@ -19,12 +19,10 @@
       <p id="authSubtitle" class="muted" style="text-align:center;">
         [AUTHENTICATION REQUIRED] Sync encrypted chats, library &amp; notes.
       </p>
-
       <div class="auth-tabs">
         <button id="tabLogin" class="auth-tab active" type="button">LOG IN</button>
         <button id="tabRegister" class="auth-tab" type="button">SIGN UP</button>
       </div>
-
       <form id="authForm" class="auth-form">
         <input id="authUsername" type="text" placeholder="HANDLE (e.g. cyber_09)" autocomplete="username" required />
         <input id="authPassword" type="password" placeholder="PASSKEY (min 6 chars)" autocomplete="current-password" required />
@@ -41,12 +39,12 @@
         <span class="dot"></span>
         <h1>NEBULA_AI</h1>
       </div>
-
       <button id="newChatBtn" class="new-chat-btn">+ NEW SESSION</button>
 
       <nav class="side-nav">
         <button class="nav-item active" data-view="chatView">&gt; COMMS // CHAT</button>
         <button class="nav-item" data-view="imagesView">&gt; OPTICS // IMAGES</button>
+        <button class="nav-item" data-view="genView">&gt; FORGE // GEN IMAGE</button>
         <button class="nav-item" data-view="libraryView">&gt; VAULT // LIBRARY</button>
         <button class="nav-item" data-view="notebookView">&gt; LOGS // NOTEBOOK</button>
         <button class="nav-item" data-view="pluginsView">&gt; MODS // PLUGINS</button>
@@ -72,9 +70,9 @@
         <div id="viewTitle" class="view-title">&gt; COMMS // CHAT</div>
         <div class="controls">
           <select id="modelSelect" aria-label="Select AI Model">
-            <option value="gemini-helium">Gemini Helium (Fast &amp; Smart)</option>
-            <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Ultra Fast)</option>
-            <option value="gemini-4-carbon">Gemini 4 Carbon (Deep Reasoning)</option>
+            <option value="gemini-helium">Gemini Helium (Default)</option>
+            <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite</option>
+            <option value="gemini-4-carbon">Gemini 4 Carbon</option>
           </select>
         </div>
       </header>
@@ -83,19 +81,21 @@
       <main id="chatView" class="view active">
         <div id="messages" class="messages">
           <div class="msg assistant">
-            <div class="bubble">SYSTEM ONLINE // <strong>Nebula</strong> initialized on <strong>Gemini Helium</strong>. All transmissions active. Access <strong>Vault</strong>, <strong>Logs</strong>, or toggle <strong>Mods</strong> from the left rail.</div>
+            <div class="bubble">SYSTEM ONLINE // <strong>Nebula</strong> ready. Try <code>show me pictures of ...</code> for inline images + links, <code>generate an image of ...</code> for custom AI art, or click <strong>+</strong> below to send any photo or file.</div>
           </div>
         </div>
 
         <div id="activePluginsBar" class="active-plugins-bar"></div>
+        <div id="attachmentPreviewBar" class="attachment-bar"></div>
 
         <form id="chatForm" class="composer">
+          <input id="fileInput" type="file" multiple hidden />
+          <button id="attachBtn" type="button" class="attach-btn" title="Attach photos, PDFs, or files">+</button>
           <input
             id="chatInput"
             type="text"
-            placeholder="TRANSMIT COMMAND TO NEBULA..."
+            placeholder="TRANSMIT COMMAND, ASK FOR IMAGES, OR DROP FILES..."
             autocomplete="off"
-            required
           />
           <button id="sendBtn" type="submit">SEND</button>
         </form>
@@ -104,17 +104,21 @@
       <!-- Image Search View -->
       <main id="imagesView" class="view">
         <form id="imageForm" class="composer top-bar">
-          <input
-            id="imageInput"
-            type="text"
-            placeholder="SCAN OPTICS (e.g. neon megacity, cyber core)..."
-            autocomplete="off"
-            required
-          />
+          <input id="imageInput" type="text" placeholder="SCAN OPTICS (e.g. Cristiano Ronaldo, neon city)..." autocomplete="off" required />
           <button id="imageSearchBtn" type="submit">SCAN</button>
         </form>
         <div id="imageStatus" class="status-text"></div>
         <div id="imageGrid" class="image-grid"></div>
+      </main>
+
+      <!-- Image Generation View -->
+      <main id="genView" class="view">
+        <form id="genForm" class="composer top-bar">
+          <input id="genInput" type="text" placeholder="DESCRIBE IMAGE TO GENERATE (e.g. cybernetic wolf in neon rain)..." autocomplete="off" required />
+          <button id="genBtn" type="submit">FORGE</button>
+        </form>
+        <div id="genStatus" class="status-text"></div>
+        <div id="genOutput" class="panel-pad"></div>
       </main>
 
       <!-- Library View -->
