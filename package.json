@@ -1,7 +1,7 @@
 {
   "name": "nebula-ai",
-  "version": "3.0.0",
-  "description": "Nebula AI — Full Workspace (Gemini Helium + Neon + Image Search + Library + Notebook + Plugins)",
+  "version": "3.1.0",
+  "description": "Nebula AI — Full Workspace (Gemini Helium + Auto-Fallback + Neon DB + Image Search + Library + Notebook + Plugins)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
