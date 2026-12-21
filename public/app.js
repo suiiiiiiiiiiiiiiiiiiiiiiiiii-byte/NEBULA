@@ -49,7 +49,7 @@ const deleteNoteBtn = document.getElementById('deleteNoteBtn');
 const noteStatus = document.getElementById('noteStatus');
 const pluginsGrid = document.getElementById('pluginsGrid');
 
-let currentChatId = null;
+let currentChatId = localStorage.getItem('nebula_last_chat_id') || null;
 let currentNoteId = null;
 let chatHistory = [];
 let pendingAttachments = [];
@@ -69,7 +69,6 @@ function escapeHtml(str) {
 
 function renderMarkdown(text) {
   let html = escapeHtml(text);
-  // Markdown links [Label](https://...)
   html = html.replace(
     /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
     '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
@@ -81,7 +80,7 @@ function renderMarkdown(text) {
   return html;
 }
 
-// --- Attachments (Images, PDFs, Text/Code Files) ---
+// --- Attachments ---
 attachBtn.addEventListener('click', () => fileInput.click());
 
 fileInput.addEventListener('change', async () => {
@@ -151,7 +150,7 @@ authForm.addEventListener('submit', async e => {
     accountUser.textContent = data.user.username.toUpperCase();
     authModal.classList.add('hidden');
     authForm.reset();
-    loadChats();
+    await loadChats(true);
   } catch (err) {
     authError.textContent = err.message;
   }
@@ -159,6 +158,7 @@ authForm.addEventListener('submit', async e => {
 
 logoutBtn.addEventListener('click', async () => {
   await fetch('/api/auth/logout', { method: 'POST' });
+  localStorage.removeItem('nebula_last_chat_id');
   accountUser.textContent = 'UNVERIFIED';
   chatListEl.innerHTML = '';
   startNewChat();
@@ -215,7 +215,7 @@ async function init() {
   }
   try {
     const data = await fetch('/api/models').then(r => r.json());
-    if (Array.isArray(data.models) && data.models.length > 0) {
+    if (Array.isArray(data.models) && data.models.length > 0 && modelSelect) {
       modelSelect.innerHTML = '';
       data.models.forEach(m => {
         const opt = document.createElement('option');
@@ -230,7 +230,7 @@ async function init() {
     if (me.user) {
       accountUser.textContent = me.user.username.toUpperCase();
       authModal.classList.add('hidden');
-      loadChats();
+      await loadChats(true);
     } else {
       authModal.classList.remove('hidden');
     }
@@ -239,14 +239,16 @@ async function init() {
   }
 }
 
-async function loadChats() {
+async function loadChats(autoOpenLast = false) {
   try {
     const res = await fetch('/api/chats');
     if (res.status === 401) return authModal.classList.remove('hidden');
     if (!res.ok) return;
     const data = await res.json();
+    const chats = data.chats || [];
     chatListEl.innerHTML = '';
-    (data.chats || []).forEach(c => {
+
+    chats.forEach(c => {
       const row = document.createElement('div');
       row.className = `chat-item${c.id === currentChatId ? ' active' : ''}`;
       const title = document.createElement('span');
@@ -265,11 +267,18 @@ async function loadChats() {
       row.appendChild(del);
       chatListEl.appendChild(row);
     });
+
+    // Auto-restore the last active session on page load/login
+    if (autoOpenLast && chats.length > 0) {
+      const targetId = chats.some(c => c.id === currentChatId) ? currentChatId : chats[0].id;
+      await openChat(targetId);
+    }
   } catch {}
 }
 
 function startNewChat() {
   currentChatId = null;
+  localStorage.removeItem('nebula_last_chat_id');
   chatHistory = [];
   messagesEl.innerHTML = '';
   addMessage('assistant', 'NEW SESSION READY // Awaiting transmission.');
@@ -278,14 +287,21 @@ function startNewChat() {
 
 async function openChat(chatId) {
   currentChatId = chatId;
-  const data = await fetch(`/api/chats/${encodeURIComponent(chatId)}/messages`).then(r => r.json());
+  localStorage.setItem('nebula_last_chat_id', chatId);
+  const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/messages`);
+  if (!res.ok) return;
+  const data = await res.json();
   messagesEl.innerHTML = '';
   chatHistory = [];
   (data.messages || []).forEach(m => {
     addMessage(m.role, m.content);
     chatHistory.push({ role: m.role, content: m.content });
   });
-  loadChats();
+  // Switch back to chat view automatically on one-click session load
+  navItems.forEach(b => b.classList.toggle('active', b.dataset.view === 'chatView'));
+  views.forEach(v => v.classList.toggle('active', v.id === 'chatView'));
+  viewTitle.textContent = '> COMMS // CHAT';
+  loadChats(false);
 }
 
 function addMessage(role, text, options = {}) {
@@ -300,7 +316,6 @@ function addMessage(role, text, options = {}) {
     bubble.textContent = text;
   }
 
-  // Inline image search results with clickable links
   if (Array.isArray(options.images) && options.images.length > 0) {
     const grid = document.createElement('div');
     grid.className = 'chat-img-grid';
@@ -323,7 +338,6 @@ function addMessage(role, text, options = {}) {
     bubble.appendChild(grid);
   }
 
-  // Inline generated image
   if (options.generatedImage?.dataUrl) {
     const im = document.createElement('img');
     im.src = options.generatedImage.dataUrl;
@@ -345,24 +359,7 @@ function addMessage(role, text, options = {}) {
       copyBtn.textContent = 'COPIED';
       setTimeout(() => (copyBtn.textContent = 'COPY'), 1200);
     });
-    const saveBtn = document.createElement('button');
-    saveBtn.className = 'mini-btn';
-    saveBtn.textContent = 'SAVE TO VAULT';
-    saveBtn.addEventListener('click', async () => {
-      const r = await fetch('/api/library', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: options.generatedImage ? 'image' : 'text',
-          title: (options.generatedImage?.prompt || text).slice(0, 40),
-          content: text,
-          url: options.generatedImage?.dataUrl || ''
-        })
-      });
-      saveBtn.textContent = r.ok ? 'SAVED' : 'ERR';
-    });
     actions.appendChild(copyBtn);
-    actions.appendChild(saveBtn);
     wrap.appendChild(actions);
   }
 
@@ -388,7 +385,7 @@ async function sendMessage(text) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message: text,
-        model: modelSelect.value,
+        model: modelSelect?.value || undefined,
         chatId: currentChatId,
         history: chatHistory,
         plugins,
@@ -404,13 +401,14 @@ async function sendMessage(text) {
 
     loadingEl.remove();
     currentChatId = data.chatId || currentChatId;
+    if (currentChatId) localStorage.setItem('nebula_last_chat_id', currentChatId);
     addMessage('assistant', data.reply, {
       images: data.images,
       generatedImage: data.generatedImage
     });
     chatHistory.push({ role: 'user', content: text || '[Attached files]' });
     chatHistory.push({ role: 'assistant', content: data.reply });
-    loadChats();
+    loadChats(false);
   } catch (err) {
     loadingEl.remove();
     addMessage('assistant', err.message || 'SYSTEM ERROR.', { isError: true });
