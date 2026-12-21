@@ -160,74 +160,124 @@ function requireAuth(req, res, next) {
   next();
 }
 
-// --- Shared Image Search Helper ---
+// --- Fixed Image Search Helper (Serper -> Unsplash -> Wikimedia Commons -> Wikipedia) ---
 async function searchImagesHelper(query, limit = 8) {
+  const headers = {
+    'User-Agent': 'NebulaAI/4.1 (https://nebulaai.pro; contact@nebulaai.pro)'
+  };
+
+  // 1. Serper (if configured in Render)
   if (process.env.SERPER_API_KEY) {
-    const r = await fetch('https://google.serper.dev/images', {
-      method: 'POST',
-      headers: {
-        'X-API-KEY': process.env.SERPER_API_KEY.trim(),
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ q: query, num: limit })
-    });
-    const data = await r.json();
-    if (r.ok && Array.isArray(data.images)) {
-      return {
-        provider: 'serper',
-        images: data.images.map(img => ({
-          title: img.title || query,
-          url: img.imageUrl,
-          thumbnail: img.thumbnailUrl || img.imageUrl,
-          source: img.link || img.source || img.imageUrl
-        }))
-      };
+    try {
+      const r = await fetch('https://google.serper.dev/images', {
+        method: 'POST',
+        headers: {
+          'X-API-KEY': process.env.SERPER_API_KEY.trim(),
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ q: query, num: limit })
+      });
+      const data = await r.json();
+      if (r.ok && Array.isArray(data.images) && data.images.length > 0) {
+        return {
+          provider: 'serper',
+          images: data.images.map(img => ({
+            title: img.title || query,
+            url: img.imageUrl,
+            thumbnail: img.thumbnailUrl || img.imageUrl,
+            source: img.link || img.source || img.imageUrl
+          }))
+        };
+      }
+    } catch (err) {
+      console.warn('Serper search failed:', err.message);
     }
   }
 
+  // 2. Unsplash (if configured in Render)
   if (process.env.UNSPLASH_ACCESS_KEY) {
-    const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&per_page=${limit}`;
-    const r = await fetch(url, {
-      headers: { Authorization: `Client-ID ${process.env.UNSPLASH_ACCESS_KEY.trim()}` }
-    });
-    const data = await r.json();
-    if (r.ok && Array.isArray(data.results)) {
-      return {
-        provider: 'unsplash',
-        images: data.results.map(item => ({
-          title: item.alt_description || query,
-          url: item.urls.regular,
-          thumbnail: item.urls.small,
-          source: item.links.html
-        }))
-      };
+    try {
+      const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&per_page=${limit}`;
+      const r = await fetch(url, {
+        headers: { Authorization: `Client-ID ${process.env.UNSPLASH_ACCESS_KEY.trim()}` }
+      });
+      const data = await r.json();
+      if (r.ok && Array.isArray(data.results) && data.results.length > 0) {
+        return {
+          provider: 'unsplash',
+          images: data.results.map(item => ({
+            title: item.alt_description || query,
+            url: item.urls.regular,
+            thumbnail: item.urls.small,
+            source: item.links.html
+          }))
+        };
+      }
+    } catch (err) {
+      console.warn('Unsplash search failed:', err.message);
     }
   }
 
-  const wikiUrl =
+  // 3. Wikimedia Commons (filtered strictly to real bitmap photos)
+  const qBitmap = `${query} filetype:bitmap`;
+  const wikiCommonsUrl =
     `https://commons.wikimedia.org/w/api.php?action=query&generator=search` +
-    `&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${limit}` +
+    `&gsrnamespace=6&gsrsearch=${encodeURIComponent(qBitmap)}&gsrlimit=${limit}` +
     `&prop=imageinfo&iiprop=url|mime&iiurlwidth=600&format=json&origin=*`;
 
-  const r = await fetch(wikiUrl, {
-    headers: { 'User-Agent': 'NebulaAI/4.0 (nebulaai.pro)' }
-  });
-  const data = await r.json();
-  const pages = Object.values(data?.query?.pages || {});
-  const images = pages
-    .map(p => {
-      const info = p.imageinfo?.[0];
-      if (!info || !info.mime?.startsWith('image/')) return null;
-      return {
-        title: p.title.replace(/^File:/, ''),
-        url: info.url,
-        thumbnail: info.thumburl || info.url,
-        source: info.descriptionurl || info.url
-      };
-    })
-    .filter(Boolean);
+  try {
+    const r = await fetch(wikiCommonsUrl, { headers });
+    const data = await r.json();
+    const pages = Object.values(data?.query?.pages || {});
+    const images = pages
+      .map(p => {
+        const info = p.imageinfo?.[0];
+        if (!info || !info.mime?.startsWith('image/')) return null;
+        return {
+          title: p.title.replace(/^File:/, ''),
+          url: info.url,
+          thumbnail: info.thumburl || info.url,
+          source: info.descriptionurl || info.url
+        };
+      })
+      .filter(Boolean);
 
-  return { provider: 'wikimedia', images };
+    if (images.length > 0) {
+      return { provider: 'wikimedia', images };
+    }
+  } catch (err) {
+    console.warn('Commons search failed:', err.message);
+  }
+
+  // 4. Fallback: English Wikipedia pageimages (great for people/places like "Cristiano Ronaldo")
+  const wpUrl =
+    `https://en.wikipedia.org/w/api.php?action=query&generator=search` +
+    `&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${limit}` +
+    `&prop=pageimages|info&inprop=url&piprop=thumbnail|original&pithumbsize=600&format=json&origin=*`;
+
+  try {
+    const r = await fetch(wpUrl, { headers });
+    const data = await r.json();
+    const pages = Object.values(data?.query?.pages || {});
+    const images = pages
+      .map(p => {
+        const thumb = p.thumbnail?.source;
+        const orig = p.original?.source || thumb;
+        if (!thumb) return null;
+        return {
+          title: p.title,
+          url: orig,
+          thumbnail: thumb,
+          source: p.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(p.title)}`
+        };
+      })
+      .filter(Boolean);
+
+    return { provider: 'wikipedia', images };
+  } catch (err) {
+    console.error('Wikipedia fallback failed:', err.message);
+    return { provider: 'wikipedia', images: [] };
+  }
 }
 
 // --- Shared Image Generation Helper ---
@@ -243,7 +293,6 @@ async function generateImageHelper(prompt) {
   let lastErr = 'Image generation failed.';
 
   for (const model of modelsToTry) {
-    // 1. Try Gemini generateContent with IMAGE modality (Nano Banana / Gemini Image models)
     const genUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
     )}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -275,7 +324,6 @@ async function generateImageHelper(prompt) {
       lastErr = `Model ${model} (${r.status}): ${errText.slice(0, 180)}`;
     }
 
-    // 2. Fallback: Try Imagen predict endpoint
     const predUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model
     )}:predict?key=${encodeURIComponent(apiKey)}`;
@@ -558,7 +606,6 @@ app.post('/api/chat', requireAuth, async (req, res) => {
     }
 
     const activeChatId = chatId || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const lowerText = userText.toLowerCase();
 
     // 1. Detect image generation intent
     const genMatch = userText.match(
