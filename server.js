@@ -6,8 +6,59 @@ const { neon } = require('@neondatabase/serverless');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const PRIMARY_HOST = (process.env.PRIMARY_HOST || 'nebulaai.pro').trim().toLowerCase();
 const SESSION_SECRET = process.env.SESSION_SECRET?.trim() || 'dev-secret-change-in-render';
 const SESSION_DAYS = Number(process.env.SESSION_DAYS || 7);
+
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+
+if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET?.trim()) {
+  console.warn('SECURITY WARNING: SESSION_SECRET is not set in production; using insecure fallback.');
+}
+
+// Security headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+
+// Redirect duplicate hosts (e.g. www / Render subdomain) to the canonical domain
+app.use((req, res, next) => {
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.DISABLE_CANONICAL_REDIRECT !== 'true' &&
+    (req.method === 'GET' || req.method === 'HEAD') &&
+    req.path !== '/api/health'
+  ) {
+    const host = String(req.headers.host || '').toLowerCase().split(':')[0];
+    if (host === `www.${PRIMARY_HOST}` || host === 'nebula-lc2i.onrender.com') {
+      return res.redirect(301, `https://${PRIMARY_HOST}${req.originalUrl}`);
+    }
+  }
+  next();
+});
+
+// Explicit crawler & favicon routes
+app.get('/robots.txt', (req, res) => {
+  res.type('text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.sendFile(path.join(__dirname, 'public', 'robots.txt'));
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  res.type('application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.sendFile(path.join(__dirname, 'public', 'sitemap.xml'));
+});
+
+app.get('/favicon.ico', (req, res) => {
+  res.type('image/svg+xml');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(__dirname, 'public', 'favicon.svg'));
+});
 
 // Increased limit so users can send photos & files as base64
 app.use(express.json({ limit: '25mb' }));
@@ -112,7 +163,9 @@ function verifyToken(token) {
   if (!token || !token.includes('.')) return null;
   const [data, sig] = token.split('.');
   const expected = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
-  if (sig !== expected) return null;
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
     if (!parsed.exp || Date.now() > parsed.exp) return null;
@@ -146,7 +199,8 @@ function setSessionCookie(res, user) {
 }
 
 function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', 'nebula_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+  const secureFlag = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `nebula_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`);
 }
 
 function getUserFromReq(req) {
@@ -158,6 +212,25 @@ function requireAuth(req, res, next) {
   if (!user) return res.status(401).json({ error: 'Please log in to continue.' });
   req.user = user;
   next();
+}
+
+// Lightweight in-memory rate limiter for auth endpoints (per IP)
+const authBuckets = new Map();
+function authRateLimit(maxAttempts = 15, windowMs = 15 * 60 * 1000) {
+  return (req, res, next) => {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+    const now = Date.now();
+    const entry = authBuckets.get(ip);
+    if (!entry || now > entry.resetAt) {
+      authBuckets.set(ip, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+    if (entry.count >= maxAttempts) {
+      return res.status(429).json({ error: 'Too many attempts. Please wait a few minutes and try again.' });
+    }
+    entry.count += 1;
+    next();
+  };
 }
 
 // --- Fixed Image Search Helper (Serper -> Unsplash -> Wikimedia Commons -> Wikipedia) ---
@@ -360,7 +433,7 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ user: user ? { id: user.id, username: user.username } : null });
 });
 
-app.post('/api/auth/register', async (req, res) => {
+app.post('/api/auth/register', authRateLimit(10, 15 * 60 * 1000), async (req, res) => {
   if (!sql) return res.status(503).json({ error: 'Neon DB is not configured.' });
   try {
     const username = String(req.body?.username || '').trim().toLowerCase();
@@ -386,11 +459,11 @@ app.post('/api/auth/register', async (req, res) => {
     res.json({ user });
   } catch (err) {
     console.error('Register error:', err.message);
-    res.status(500).json({ error: err.message || 'Failed to create account.' });
+    res.status(500).json({ error: 'Failed to create account.' });
   }
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', authRateLimit(20, 15 * 60 * 1000), async (req, res) => {
   if (!sql) return res.status(503).json({ error: 'Neon DB is not configured.' });
   try {
     const username = String(req.body?.username || '').trim().toLowerCase();
@@ -404,7 +477,7 @@ app.post('/api/auth/login', async (req, res) => {
     res.json({ user });
   } catch (err) {
     console.error('Login error:', err.message);
-    res.status(500).json({ error: err.message || 'Failed to log in.' });
+    res.status(500).json({ error: 'Failed to log in.' });
   }
 });
 
@@ -449,7 +522,8 @@ app.get('/api/chats', requireAuth, async (req, res) => {
     `;
     res.json({ chats });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Get chats error:', err.message);
+    res.status(500).json({ error: 'Failed to load chats.' });
   }
 });
 
@@ -464,7 +538,8 @@ app.get('/api/chats/:id/messages', requireAuth, async (req, res) => {
     `;
     res.json({ messages });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Get messages error:', err.message);
+    res.status(500).json({ error: 'Failed to load messages.' });
   }
 });
 
@@ -474,7 +549,8 @@ app.delete('/api/chats/:id', requireAuth, async (req, res) => {
     await sql`DELETE FROM chats WHERE id = ${req.params.id} AND user_id = ${req.user.id}`;
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Delete chat error:', err.message);
+    res.status(500).json({ error: 'Failed to delete chat.' });
   }
 });
 
@@ -488,7 +564,8 @@ app.get('/api/library', requireAuth, async (req, res) => {
     `;
     res.json({ items });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Get library error:', err.message);
+    res.status(500).json({ error: 'Failed to load library items.' });
   }
 });
 
@@ -504,7 +581,8 @@ app.post('/api/library', requireAuth, async (req, res) => {
     `;
     res.json({ item });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Save library error:', err.message);
+    res.status(500).json({ error: 'Failed to save library item.' });
   }
 });
 
@@ -514,7 +592,8 @@ app.delete('/api/library/:id', requireAuth, async (req, res) => {
     await sql`DELETE FROM library_items WHERE id = ${req.params.id} AND user_id = ${req.user.id}`;
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Delete library error:', err.message);
+    res.status(500).json({ error: 'Failed to delete library item.' });
   }
 });
 
@@ -528,7 +607,8 @@ app.get('/api/notes', requireAuth, async (req, res) => {
     `;
     res.json({ notes });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Get notes error:', err.message);
+    res.status(500).json({ error: 'Failed to load notes.' });
   }
 });
 
@@ -545,9 +625,11 @@ app.post('/api/notes', requireAuth, async (req, res) => {
       WHERE notes.user_id = ${req.user.id}
       RETURNING id, title, content, updated_at
     `;
+    if (!note) return res.status(404).json({ error: 'Note not found.' });
     res.json({ note });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Save note error:', err.message);
+    res.status(500).json({ error: 'Failed to save note.' });
   }
 });
 
@@ -557,12 +639,13 @@ app.delete('/api/notes/:id', requireAuth, async (req, res) => {
     await sql`DELETE FROM notes WHERE id = ${req.params.id} AND user_id = ${req.user.id}`;
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Delete note error:', err.message);
+    res.status(500).json({ error: 'Failed to delete note.' });
   }
 });
 
 // --- Standalone Image Search & Image Generation Endpoints ---
-app.get('/api/images', async (req, res) => {
+app.get('/api/images', requireAuth, async (req, res) => {
   const query = (req.query.q || '').toString().trim();
   if (!query) return res.status(400).json({ error: 'Please enter a search term.' });
   try {
@@ -606,6 +689,13 @@ app.post('/api/chat', requireAuth, async (req, res) => {
     }
 
     const activeChatId = chatId || `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    if (sql && chatId) {
+      const existingChat = await sql`SELECT user_id FROM chats WHERE id = ${activeChatId}`;
+      if (existingChat.length > 0 && existingChat[0].user_id !== req.user.id) {
+        return res.status(403).json({ error: 'Access denied for this chat session.' });
+      }
+    }
 
     // 1. Detect image generation intent
     const genMatch = userText.match(
@@ -751,6 +841,10 @@ app.post('/api/chat', requireAuth, async (req, res) => {
     if (sql) {
       const title = (userText || safeAttachments[0]?.name || 'New Chat').slice(0, 42);
       try {
+        const existingChat = await sql`SELECT user_id FROM chats WHERE id = ${activeChatId}`;
+        if (existingChat.length > 0 && existingChat[0].user_id !== req.user.id) {
+          return res.status(403).json({ error: 'Access denied for this chat session.' });
+        }
         await sql`
           INSERT INTO chats (id, user_id, title, model, updated_at)
           VALUES (${activeChatId}, ${req.user.id}, ${title}, ${usedModel}, NOW())
@@ -775,8 +869,17 @@ app.post('/api/chat', requireAuth, async (req, res) => {
   }
 });
 
-app.get('*', (req, res) => {
+// Return real 404s for unknown API routes and non-existent paths to prevent soft-404s
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+app.use((req, res) => {
+  res.status(404).type('text/plain; charset=utf-8').send('404 Not Found');
 });
 
 app.listen(PORT, () => {

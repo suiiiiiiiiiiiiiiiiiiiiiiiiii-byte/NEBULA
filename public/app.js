@@ -64,13 +64,18 @@ const PLUGIN_DEFS = [
 let plugins = JSON.parse(localStorage.getItem('nebula_plugins') || '{}');
 
 function escapeHtml(str) {
-  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function renderMarkdown(text) {
   let html = escapeHtml(text);
   html = html.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    /\[([^\]]+)\]\((https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s)"'<>])+)\)/g,
     '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
   );
   html = html.replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>');
@@ -440,6 +445,10 @@ imageForm.addEventListener('submit', async e => {
   imageGrid.innerHTML = '';
   try {
     const res = await fetch(`/api/images?q=${encodeURIComponent(query)}`);
+    if (res.status === 401) {
+      authModal.classList.remove('hidden');
+      return;
+    }
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Optics scan failed.');
     const images = data.images || [];
@@ -495,6 +504,10 @@ genForm.addEventListener('submit', async e => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt })
     });
+    if (res.status === 401) {
+      authModal.classList.remove('hidden');
+      return;
+    }
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Image generation failed.');
     genStatus.textContent = `GENERATED VIA ${data.model.toUpperCase()}`;
