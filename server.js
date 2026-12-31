@@ -784,6 +784,7 @@ app.post('/api/chat', requireAuth, async (req, res) => {
     let data = null;
     let usedModel = chosenModel;
     let lastStatus = 500;
+    let lastError = null;
 
     for (const candidateModel of modelsToTry) {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -791,7 +792,7 @@ app.post('/api/chat', requireAuth, async (req, res) => {
       )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 35000);
+      const timeout = setTimeout(() => controller.abort(), 25000);
       let response;
       try {
         response = await fetch(url, {
@@ -807,6 +808,15 @@ app.post('/api/chat', requireAuth, async (req, res) => {
           }),
           signal: controller.signal
         });
+      } catch (fetchErr) {
+        clearTimeout(timeout);
+        const isTimeout = fetchErr?.name === 'AbortError';
+        lastStatus = isTimeout ? 504 : 502;
+        lastError = isTimeout
+          ? `Model ${candidateModel} timed out after 25s.`
+          : `Model ${candidateModel} network error.`;
+        console.warn(lastError, fetchErr?.message || '');
+        continue;
       } finally {
         clearTimeout(timeout);
       }
@@ -823,12 +833,14 @@ app.post('/api/chat', requireAuth, async (req, res) => {
         usedModel = candidateModel;
         break;
       }
-      if (![429, 500, 503, 504].includes(response.status)) break;
+      lastError = data?.error?.message || `Gemini API error (${lastStatus}).`;
+      console.warn(`Model ${candidateModel} failed (${lastStatus}):`, lastError);
+      if (![404, 429, 500, 503, 504].includes(response.status)) break;
     }
 
-    if (!data || !data.candidates) {
+    if (!data?.candidates?.[0]?.content?.parts?.length) {
       return res.status(lastStatus).json({
-        error: data?.error?.message || `Gemini API error (${lastStatus}).`
+        error: lastError || `Gemini API error (${lastStatus}).`
       });
     }
 
