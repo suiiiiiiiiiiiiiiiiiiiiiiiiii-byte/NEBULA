@@ -1,5 +1,4 @@
 User-agent: *
 Allow: /
-Disallow: /api/
-
+Allow: /api/
 Sitemap: https://nebulaai.pro/sitemap.xml
